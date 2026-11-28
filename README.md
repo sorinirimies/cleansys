@@ -274,6 +274,7 @@ On a big disk a full scan takes a while, so the interactive UIs only measure the
 - Precedence: the cleaner's own choice, then its category's, then the built-in default. Switching a whole category drops the per-cleaner choices inside it.
 - Off by default: Project Build Artifacts, Large & Old Files, Applications, Games, Maintenance & Tuning, Privacy Traces, Installers & Backups (the list is [`scan_defaults.toml`](crates/cleansys-core/src/scan_defaults.toml)). Everything else, including your own categories, is on.
 - Stored in `settings.json` as `disabled_cleaners`, `enabled_cleaners`, `disabled_categories`, `enabled_categories`; all three front-ends and the CLI share them.
+- A cleaner (or category) switched off looks switched off in every front-end: name dimmed, plus struck through in the TUI and web, with a *scan off* badge.
 - Explicit commands (`cleansys scan`, `clean`, `auto`, schedules) do exactly what you select and ignore these switches.
 
 ### Details & fine-grained selection

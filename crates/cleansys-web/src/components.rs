@@ -9,7 +9,7 @@ use topcoat::{
 
 use crate::state::{CatView, ItemView, Snapshot};
 use crate::theme;
-use crate::util::{fmt, nav_href, size_class};
+use crate::util::{fmt, item_class, nav_href, size_class};
 
 /// HTML shell shared by every page. `refresh` (seconds, 0 = off) re-loads the page —
 /// used while a scan or a clean is in progress.
@@ -218,11 +218,7 @@ pub(crate) async fn item_row(
         _ => String::new(),
     };
     let back_url = back.clone();
-    let class = format!(
-        "item{}{}",
-        if item.selected { " sel" } else { "" },
-        if item.selectable { "" } else { " off" }
-    );
+    let class = item_class(item.selected, item.scan_off, item.selectable);
     Ok(view! {
         <div class="itemwrap">
         <form class="item" method="post" action="/toggle">

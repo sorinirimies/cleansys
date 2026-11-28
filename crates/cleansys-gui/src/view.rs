@@ -589,10 +589,19 @@ fn item_row<'a>(
     let item = &state.categories[cat_idx].items[item_idx];
     let info = state.scan_info(cat_idx, item_idx);
 
+    let scan_off = state.board.is_off(cat_idx, item_idx);
     let name_check = checkbox(item.selected)
         .label(item.name.clone())
         .size(17)
         .text_size(14)
+        .style(move |theme, status| {
+            let mut st = checkbox::primary(theme, status);
+            if scan_off {
+                // Switched off for scanning: dimmed like a switched-off category.
+                st.text_color = Some(c.muted);
+            }
+            st
+        })
         .on_toggle(move |_| Message::ToggleItem(cat_idx, item_idx));
 
     let mut badges = row![].spacing(6).align_y(Alignment::Center);

@@ -1251,7 +1251,13 @@ fn render_cleaners(f: &mut Frame, app: &mut App, area: Rect) {
             let dimmed = (item.requires_root && !app.is_root)
                 || info.is_some_and(|s| s.bytes == 0 && s.error.is_none());
             // DIM (not a dark colour): stays readable on the highlighted row.
-            let name_style = if dimmed {
+            let scan_off = app.board.is_off(ci, ii);
+            let name_style = if scan_off {
+                // Switched off for scanning: same look as a switched-off category.
+                Style::default()
+                    .fg(crate::theme::th().muted)
+                    .add_modifier(Modifier::DIM | Modifier::CROSSED_OUT)
+            } else if dimmed {
                 Style::default()
                     .fg(crate::theme::th().secondary)
                     .add_modifier(Modifier::DIM)
@@ -2717,5 +2723,37 @@ mod treemap_tests {
             "a lone small tile stays: {one:?}"
         );
         assert!(treemap_weights(vec![]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod scan_off_tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend, style::Modifier};
+
+    fn crossed_out_cells(app: &mut App) -> usize {
+        let mut t = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        t.draw(|f| render_cleaners(f, app, f.area())).unwrap();
+        t.backend()
+            .buffer()
+            .content()
+            .iter()
+            .filter(|c| c.modifier.contains(Modifier::CROSSED_OUT))
+            .count()
+    }
+
+    #[test]
+    fn a_cleaner_switched_off_in_the_list_is_struck_through() {
+        let mut app = App::new();
+        app.persist = false;
+        app.categories = cleansys_core::load_categories();
+        app.board = cleansys_core::ScanBoard::new(&app.categories);
+        app.focus = crate::app::Focus::Items;
+        app.item_list_state.select(Some(0));
+        assert_eq!(crossed_out_cells(&mut app), 0);
+        app.toggle_scan_enabled();
+        assert!(crossed_out_cells(&mut app) > 0, "name is struck through");
+        app.toggle_scan_enabled();
+        assert_eq!(crossed_out_cells(&mut app), 0, "back on: normal again");
     }
 }

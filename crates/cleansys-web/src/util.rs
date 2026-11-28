@@ -59,6 +59,16 @@ pub fn fmt(bytes: u64) -> String {
     cleansys_core::format_size(bytes)
 }
 
+/// CSS classes of a cleaner row: ticked, scan switched off (struck through), unselectable.
+pub(crate) fn item_class(selected: bool, scan_off: bool, selectable: bool) -> String {
+    format!(
+        "item{}{}{}",
+        if selected { " sel" } else { "" },
+        if scan_off { " scanoff" } else { "" },
+        if selectable { "" } else { " off" }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +100,15 @@ mod tests {
         assert_eq!(size_class(6 << 30), "big");
         assert_eq!(size_class(600 << 20), "mid");
         assert_eq!(size_class(10), "");
+    }
+}
+#[cfg(test)]
+mod item_class_tests {
+    use super::item_class;
+    #[test]
+    fn scan_off_rows_get_the_struck_through_class() {
+        assert_eq!(item_class(false, false, true), "item");
+        assert_eq!(item_class(false, true, true), "item scanoff");
+        assert_eq!(item_class(true, true, false), "item sel scanoff off");
     }
 }
