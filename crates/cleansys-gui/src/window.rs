@@ -17,6 +17,10 @@ pub const MAX_SIZE: (f32, f32) = (8000.0, 6000.0);
 /// First-run size.
 pub const DEFAULT_SIZE: (f32, f32) = (1180.0, 780.0);
 
+/// Wayland `app_id` and X11 `WM_CLASS` of the window. Desktops match it against the
+/// `.desktop` file name and its `StartupWMClass` for the icon and window grouping.
+pub const APP_ID: &str = "io.github.sorinirimies.CleanSys";
+
 /// Side of the embedded window icon, in pixels.
 pub const ICON_SIZE: u32 = 128;
 
@@ -191,6 +195,17 @@ mod tests {
             "the tile is opaque"
         );
         assert_eq!(alpha(0, 0), 0, "outside the rounded corner is transparent");
+    }
+
+    #[test]
+    fn app_id_matches_the_desktop_entry() {
+        let desktop =
+            include_str!("../../../packaging/linux/io.github.sorinirimies.CleanSys.desktop");
+        assert!(
+            desktop
+                .lines()
+                .any(|l| l == format!("StartupWMClass={}", super::APP_ID))
+        );
     }
 
     #[test]

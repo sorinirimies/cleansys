@@ -58,6 +58,11 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: initial_size(),
             icon: cleansys_gui::window::icon(),
+            #[cfg(target_os = "linux")]
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: cleansys_gui::window::APP_ID.to_string(),
+                ..Default::default()
+            },
             // `CLEANSYS_GUI_TOP=1` keeps the window above others (documentation screenshots).
             level: if std::env::var_os("CLEANSYS_GUI_TOP").is_some() {
                 iced::window::Level::AlwaysOnTop
