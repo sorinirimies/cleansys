@@ -27,5 +27,9 @@ serde         = { workspace = true }
 serde_json    = { workspace = true }
 clap          = { workspace = true }
 
+# Windows: `build.rs` embeds assets/cleansys.ico into cleansys-web.exe (Explorer, shortcuts).
+[target.'cfg(windows)'.build-dependencies]
+winresource = { workspace = true }
+
 [lints]
 workspace = true

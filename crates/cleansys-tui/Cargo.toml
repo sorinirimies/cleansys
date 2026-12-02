@@ -41,5 +41,9 @@ predicates = { workspace = true }
 tempfile   = { workspace = true }
 serde_json = { workspace = true }
 
+# Windows: `build.rs` embeds assets/cleansys.ico into cleansys.exe (Explorer, shortcuts).
+[target.'cfg(windows)'.build-dependencies]
+winresource = { workspace = true }
+
 [lints]
 workspace = true

@@ -18,6 +18,9 @@ main { max-width:1280px; margin:0 auto; padding:16px 16px 0; display:flex; flex-
 /* ── header ── */
 header.top { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
 header.top h1 { margin:0; font-size:20px; color:var(--fg); white-space:nowrap; }
+header.top h1 { display:flex; align-items:center; gap:8px; }
+.logo { display:inline-flex; align-items:center; gap:9px; color:inherit; text-decoration:none; }
+.logo-img { width:32px; height:32px; border-radius:8px; }
 header.top .grow { flex:1 1 220px; min-width:0; }
 header.top form.search { display:flex; gap:6px; }
 input[type=search], input[type=text], select { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; min-width:0; }

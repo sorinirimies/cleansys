@@ -190,7 +190,8 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
         .on_press(Message::OpenSettings(SettingsTab::About));
 
     let title = row![
-        text("🧹 CleanSys")
+        brand(if layout == Layout::Narrow { 26.0 } else { 32.0 }),
+        text("CleanSys")
             .size(if layout == Layout::Narrow { 20 } else { 24 })
             .color(c.text_primary),
         // The version is always visible.
@@ -1312,6 +1313,14 @@ fn surface_style(c: ThemeColors) -> impl Fn(&iced::Theme) -> container::Style {
     }
 }
 
+/// The app icon, `side` pixels square.
+fn brand(side: f32) -> Element<'static, Message> {
+    iced::widget::image(crate::window::brand_image())
+        .width(Length::Fixed(side))
+        .height(Length::Fixed(side))
+        .into()
+}
+
 fn icon(glyph: char, color: Color) -> Element<'static, Message> {
     text(glyph.to_string())
         .font(icons::FONT)
@@ -2367,9 +2376,14 @@ fn settings_tab_body<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a,
 fn about_tab_body<'a>(c: &ThemeColors) -> Element<'a, Message> {
     let c = *c;
     let mut col = column![
-        text(format!("🧹 {}", cleansys_core::appinfo::title()))
-            .size(26)
-            .color(c.text_primary),
+        row![
+            brand(56.0),
+            text(cleansys_core::appinfo::title())
+                .size(26)
+                .color(c.text_primary),
+        ]
+        .spacing(14)
+        .align_y(Alignment::Center),
         text(cleansys_core::appinfo::TAGLINE)
             .size(13)
             .color(c.muted),

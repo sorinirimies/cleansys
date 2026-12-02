@@ -245,6 +245,27 @@ async fn home_renders_categories_and_the_user_root_split() {
 }
 
 #[tokio::test]
+async fn the_app_icon_is_served_and_linked() {
+    let addr = start().await;
+    let icon = get(addr, "/icon.svg").await;
+    assert_eq!(icon.status, 200);
+    assert_eq!(
+        icon.header("content-type").as_deref(),
+        Some("image/svg+xml")
+    );
+    assert!(icon.body.starts_with("<svg"));
+    let master = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/icons/cleansys.svg"
+    );
+    if let Ok(master) = std::fs::read_to_string(master) {
+        assert_eq!(icon.body, master, "run `just icons`");
+    }
+    let page = get(addr, "/").await.body;
+    assert!(page.contains(r#"rel="icon""#) && page.contains(r#"src="/icon.svg""#));
+}
+
+#[tokio::test]
 async fn stylesheet_is_responsive() {
     let addr = start().await;
     let r = get(addr, "/style.css").await;

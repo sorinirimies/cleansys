@@ -16,6 +16,8 @@
 #   packaging/macos/<id>.icns        the .app icon, 16 – 1024 px
 #   packaging/windows/<id>.ico       installer and Start-menu icon
 #   GUI_ASSETS/<id>.ico              embedded into the .exe by build.rs
+#   EXE_ICON_ASSETS/<id>.ico         the same for the terminal and web binaries
+#   WEB_SVG                          the web UI's copy of the master (favicon, header)
 #   GUI_ASSETS/<id>-128.rgba         the window icon (Windows, X11), when WINDOW_RGBA
 #   GUI_ASSETS/<id>-macos-512.png    the Dock icon a bare binary sets on macOS, when DOCK_PNG
 #
@@ -37,6 +39,11 @@ export const GUI_ASSETS = "crates/cleansys-gui/assets"
 # Which window icons the GUI embeds: raw RGBA (Windows, X11) and the macOS Dock PNG.
 export const WINDOW_RGBA = true
 export const DOCK_PNG = true
+# The other crates whose .exe carries the icon (their build.rs embeds it).
+export const EXE_ICON_ASSETS = ["crates/cleansys-tui/assets" "crates/cleansys-web/assets"]
+# The web UI's copy of the master, served as favicon and header logo: a published
+# crate cannot include a file from outside its directory.
+export const WEB_SVG = $"crates/cleansys-web/assets/($APP.id).svg"
 
 # Apple's macOS icon grid: the body is 824 of 1024 px, centred.
 const MAC_BODY = 824
@@ -118,7 +125,8 @@ export def outputs []: nothing -> list<string> {
         $"packaging/macos/($id).icns"
         $"packaging/windows/($id).ico"
         $"($GUI_ASSETS)/($id).ico"
-    ] ++ $window
+        $WEB_SVG
+    ] ++ ($EXE_ICON_ASSETS | each {|d| $"($d)/($id).ico" }) ++ $window
 }
 
 def need [tool: string, hint: string] {
@@ -154,9 +162,14 @@ def main [] {
         render $variants (kind-for $n false) $n $p
         $p
     }
-    mkdir packaging/windows $GUI_ASSETS
+    mkdir packaging/windows
     ^magick ...$ico_pngs -define icon:format=bmp $"packaging/windows/($id).ico"
-    cp $"packaging/windows/($id).ico" $"($GUI_ASSETS)/($id).ico"
+    for d in ([$GUI_ASSETS] ++ $EXE_ICON_ASSETS) {
+        mkdir $d
+        cp $"packaging/windows/($id).ico" $"($d)/($id).ico"
+    }
+    mkdir ($WEB_SVG | path dirname)
+    cp $MASTER $WEB_SVG
 
     # Window icon (Windows title bar and taskbar, X11)
     if $WINDOW_RGBA {

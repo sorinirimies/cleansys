@@ -180,8 +180,25 @@ pub fn shortcut_hint() -> String {
     )
 }
 
+/// The app icon as an image handle, for the header and the About tab. Built once: iced
+/// uploads a new texture for every fresh RGBA handle, so one made per frame would
+/// re-upload it on every redraw.
+#[must_use]
+pub fn brand_image() -> iced::widget::image::Handle {
+    static HANDLE: std::sync::OnceLock<iced::widget::image::Handle> = std::sync::OnceLock::new();
+    HANDLE
+        .get_or_init(|| iced::widget::image::Handle::from_rgba(ICON_SIZE, ICON_SIZE, ICON_RGBA))
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_brand_image_is_built_once() {
+        // A fresh RGBA handle gets a fresh texture id; the cache must hand out the same one.
+        assert_eq!(super::brand_image(), super::brand_image());
+    }
+
     #[test]
     fn the_window_icon_is_the_embedded_rgba() {
         use super::{ICON_RGBA, ICON_SIZE, icon};

@@ -789,7 +789,7 @@ async fn about_page(cx: &Cx) -> Result<impl View> {
             <header class="top"><h1>"ℹ About"</h1><small class="ver">(cleansys_core::appinfo::version_label())</small><span class="grow"></span><a class="btn" href="/">"← Back"</a></header>
             info_tabs(active: "about".to_string())
             <div class="card">
-                <h2>"🧹 " (cleansys_core::appinfo::title())</h2>
+                <h2 class="logo"><img class="logo-img" src="/icon.svg" alt="" width="32" height="32"><span>(cleansys_core::appinfo::title())</span></h2>
                 <p class="dim">(cleansys_core::appinfo::TAGLINE)</p>
                 <table class="kv">
                     for (label, value) in rows.iter() {

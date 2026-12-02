@@ -32,6 +32,7 @@ pub(crate) async fn document(
                     <meta http-equiv="refresh" content=(refresh.to_string())>
                 }
                 <title>(title)</title>
+                <link rel="icon" type="image/svg+xml" href="/icon.svg">
                 <link rel="stylesheet" href="/style.css">
                 <style>(css)</style>
                 <script src="/app.js" defer=""></script>
@@ -72,7 +73,7 @@ pub(crate) async fn top_bar(
 ) -> Result<impl View> {
     Ok(view! {
         <header class="top">
-            <h1><a href="/" style="color:inherit">"🧹 CleanSys"</a> <small class="ver">(cleansys_core::appinfo::version_label())</small></h1>
+            <h1><a href="/" class="logo"><img class="logo-img" src="/icon.svg" alt="" width="32" height="32"><span>"CleanSys"</span></a> <small class="ver">(cleansys_core::appinfo::version_label())</small></h1>
             if is_root {
                 <span class="badge caut" title="System (root) section">"ROOT"</span>
             } else {

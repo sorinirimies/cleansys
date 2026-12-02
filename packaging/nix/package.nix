@@ -8,6 +8,7 @@
   pkg-config,
   perl,
   openssl,
+  sqlite,
   zlib,
   fontconfig,
   libxkbcommon,
@@ -48,7 +49,7 @@ rustPlatform.buildRustPackage {
   ];
 
   nativeBuildInputs = [ pkg-config perl ];
-  buildInputs = [ openssl zlib fontconfig ]
+  buildInputs = [ openssl sqlite zlib fontconfig ]
     ++ lib.optionals stdenv.hostPlatform.isLinux [ libxkbcommon wayland libx11 ];
 
   # Link the system OpenSSL instead of building the vendored copy.

@@ -5,7 +5,7 @@
 use std/assert
 use runner.nu *
 use ../project.nu [APP]
-use ../icons.nu [MASTER SMALL_MAX ICO_SIZES GUI_ASSETS WINDOW_RGBA WINDOW_ICON_SIZE variant kind-for iconset-entries outputs]
+use ../icons.nu [MASTER SMALL_MAX ICO_SIZES GUI_ASSETS WINDOW_RGBA WINDOW_ICON_SIZE EXE_ICON_ASSETS WEB_SVG variant kind-for iconset-entries outputs]
 use ../ci/package_desktop.nu [ICON_SIZES]
 
 const ROOT = path self ../..
@@ -64,6 +64,22 @@ def "test icons: the iconset covers 16 to 1024 px" [] {
 def "test icons: every generated file is committed" [] {
     for f in (outputs) { assert ($ROOT | path join $f | path exists) $"($f) exists: run `just icons`" }
     for n in $ICON_SIZES { assert (($"assets/icons/($APP.id)-($n).png") in (outputs)) $"($n) px png is generated" }
+}
+
+def "test icons: every exe icon and the web svg are copies of the generated ones" [] {
+    let ico = open --raw ($ROOT | path join packaging windows $"($APP.id).ico")
+    for d in ([$GUI_ASSETS] ++ $EXE_ICON_ASSETS) {
+        assert (($"($d)/($APP.id).ico") in (outputs)) $"($d) gets the ico"
+        assert ((open --raw ($ROOT | path join $d $"($APP.id).ico")) == $ico) $"($d)/($APP.id).ico is stale: run `just icons`"
+    }
+    assert ((open --raw ($ROOT | path join $WEB_SVG)) == (open --raw ($ROOT | path join $MASTER))) $"($WEB_SVG) is stale: run `just icons`"
+}
+
+def "test icons: every crate that embeds the ico has a build script for it" [] {
+    for d in ([$GUI_ASSETS] ++ $EXE_ICON_ASSETS) {
+        let build = open --raw ($ROOT | path join ($d | path dirname) build.rs)
+        assert ($build | str contains $"assets/($APP.id).ico") $"($d | path dirname)/build.rs embeds the icon"
+    }
 }
 
 def "test icons: the window icon is raw rgba of its size" [] {

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icons/cleansys-256.png" width="128" alt="CleanSys icon">
+</p>
+
 # CleanSys - Modern System Cleaner (Linux, macOS, Windows)
 
 [![Crates.io](https://img.shields.io/crates/v/cleansys)](https://crates.io/crates/cleansys)
