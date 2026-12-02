@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sorinirimies.CleanSys</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>CleanSys</name>
+  <summary>System cleaner for caches, build output and disk hogs</summary>
+  <description>
+    <p>CleanSys finds and removes what quietly eats your disk: browser and app caches, package-manager and build-tool caches, target and node_modules folders in old projects, AI model caches, logs and crash dumps.</p>
+    <ul>
+      <li>Shows how much each cleaner can free before anything is deleted</li>
+      <li>Never touches system folders; running apps are left alone</li>
+      <li>About 370 cleaners, declared as data, plus your own</li>
+      <li>Scheduled automatic cleaning, large and old file finder, duplicates</li>
+      <li>More than 100 colour themes, light and dark</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.sorinirimies.CleanSys.desktop</launchable>
+  <url type="homepage">https://github.com/sorinirimies/cleansys</url>
+  <url type="bugtracker">https://github.com/sorinirimies/cleansys/issues</url>
+  <url type="vcs-browser">https://github.com/sorinirimies/cleansys</url>
+  <developer id="io.github.sorinirimies"><name>Sorin Albu-Irimies</name></developer>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://media.githubusercontent.com/media/sorinirimies/cleansys/v0.25.4/demo/previews/gui-wide.png</image>
+      <caption>Scan results with live sizes</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://media.githubusercontent.com/media/sorinirimies/cleansys/v0.25.4/demo/previews/gui-schedule.png</image>
+      <caption>Scheduled cleaning</caption>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>System</category>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>cleaner</keyword>
+    <keyword>cache</keyword>
+    <keyword>disk space</keyword>
+  </keywords>
+  <provides><binary>cleansys-gui</binary></provides>
+  <supports><control>keyboard</control><control>pointing</control></supports>
+  <releases>
+    <release version="0.25.4" date="2026-11-28">
+      <description>
+        <p>A new scan clears the previous clean result.</p>
+      </description>
+    </release>
+  </releases>
+</component>

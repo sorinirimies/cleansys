@@ -8,7 +8,8 @@
 #   tui        + a terminal .desktop entry and an AppImage
 #   gui        + .desktop, AppStream metainfo, icons, an AppImage, the macOS .app
 #              (the first gui binary) and Start-menu shortcuts
-# Files in packaging/linux/<bin>.desktop and <bin>.metainfo.xml win over the
+# Files in packaging/linux/<bin>.desktop and <bin>.metainfo.xml (<bin> or its
+# APP.desktop_ids name) win over the
 # generated ones; icons are assets/icons/<id>.svg and <id>-<size>.png, the macOS
 # icon packaging/macos/<id>.icns and the Windows icon packaging/windows/<id>.ico
 # (each optional). A committed packaging/aur/PKGBUILD wins over the generated one.
@@ -19,7 +20,6 @@
 #   nu scripts/ci/package_desktop.nu macos <version>               # universal DMG
 #   nu scripts/ci/package_desktop.nu windows <version>             # NSIS installer
 #   nu scripts/ci/package_desktop.nu aur <version>                 # dist/aur/PKGBUILD
-#   nu scripts/ci/package_desktop.nu aur-ready                     # ok=true when the AUR secrets are set
 # ──────────────────────────────────────────────────────────────────────────────
 
 use ../project.nu [APP BINS]
@@ -49,13 +49,17 @@ export def alien-args [deb: string]: nothing -> list<string> {
 # Binaries that open a window or a terminal app, i.e. get a .desktop entry.
 export def launchable [bins: list<record>]: nothing -> list<record> { $bins | where kind in [gui tui] }
 
+# What every binary links: glibc (2.35 is the newest symbol version on the
+# ubuntu-22.04 runners that build the .debs), libgcc_s and zlib (libgit2).
+export const DEB_BASE_DEPENDS = "libc6 (>= 2.35), libgcc-s1, zlib1g"
+
 # Debian runtime dependencies of a kind. A GUI dlopen()s X11, Wayland and GL, so
 # one binary serves every session type; only xkbcommon is linked.
 export def deb-deps [kind: string]: nothing -> record<depends: string, recommends: string> {
     if $kind == "gui" {
-        {depends: "libxkbcommon0", recommends: "libwayland-client0, libx11-6, libvulkan1 | libgl1, fontconfig"}
+        {depends: $"($DEB_BASE_DEPENDS), libxkbcommon0", recommends: "libwayland-client0, libx11-6, libvulkan1 | libgl1, fontconfig"}
     } else {
-        {depends: "", recommends: ""}
+        {depends: $DEB_BASE_DEPENDS, recommends: ""}
     }
 }
 
@@ -66,8 +70,10 @@ export def deb-name [bin: string]: nothing -> string {
 }
 
 # DEBIAN/control of one binary's package.
-export def deb-control [app: record, bin: record, version: string, arch: string]: nothing -> string {
+# `installed_kib` is the unpacked size, which apt shows before installing.
+export def deb-control [app: record, bin: record, version: string, arch: string, --installed-kib: int]: nothing -> string {
     let deps = deb-deps $bin.kind
+    let size = if $installed_kib == null { "" } else { $"Installed-Size: ($installed_kib)\n" }
     let dep = if ($deps.depends | is-empty) { "" } else { $"Depends: ($deps.depends)\n" }
     let rec = if ($deps.recommends | is-empty) { "" } else { $"Recommends: ($deps.recommends)\n" }
     $"Package: (deb-name $bin.bin)
@@ -79,7 +85,13 @@ Priority: optional
 Description: ($bin.summary)
  ($app.summary)
 Homepage: ($app.homepage)
-($dep)($rec)"
+($size)($dep)($rec)"
+}
+
+# The file name of a binary's .desktop entry and metainfo, without extension:
+# APP.desktop_ids.<bin> (a reverse-DNS id, as Flathub requires) or the binary name.
+export def entry-id [app: record, bin: record]: nothing -> string {
+    $app | get -o desktop_ids | default {} | get -o $bin.bin | default $bin.bin
 }
 
 # The freedesktop entry of a gui or tui binary.
@@ -87,14 +99,14 @@ export def desktop-entry [app: record, bin: record]: nothing -> string {
     let tui = $bin.kind == "tui"
     let name = if $tui { $"($app.title) \(terminal\)" } else { $app.title }
     let categories = ($app.categories ++ (if $tui { [ConsoleOnly] } else { [] }) | str join ";") + ";"
-    let wm = if $tui { "" } else { $"StartupWMClass=($bin.bin)\nStartupNotify=true\n" }
+    let wm = if $tui { "" } else { $"StartupWMClass=(entry-id $app $bin)\nStartupNotify=true\n" }
     $"[Desktop Entry]
 Type=Application
 Version=1.0
 Name=($name)
 Comment=($bin.summary)
 Exec=($bin.bin)
-Icon=(if $tui { 'utilities-terminal' } else { $app.id })
+Icon=(if $tui { 'utilities-terminal' } else { icon-name $app })
 Terminal=($tui)
 Categories=($categories)
 ($wm)"
@@ -105,13 +117,13 @@ export def metainfo [app: record, bin: record]: nothing -> string {
     let cats = $app.categories | each {|c| $"<category>($c)</category>" } | str join ""
     $"<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <component type=\"desktop-application\">
-  <id>($bin.bin)</id>
+  <id>(entry-id $app $bin)</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>($app.license)</project_license>
   <name>($app.title)</name>
   <summary>($bin.summary)</summary>
   <description><p>($app.summary)</p></description>
-  <launchable type=\"desktop-id\">($bin.bin).desktop</launchable>
+  <launchable type=\"desktop-id\">(entry-id $app $bin).desktop</launchable>
   <url type=\"homepage\">($app.homepage)</url>
   <provides><binary>($bin.bin)</binary></provides>
   <categories>($cats)</categories>
@@ -126,10 +138,16 @@ def linux-file [file: string, generated: string]: nothing -> string {
     if ($committed | path exists) { open --raw $committed } else { $generated }
 }
 
-# The icon files of `id` that exist, as {src, dst} under /usr/share/icons.
-export def icon-files [id: string, existing: list<string>]: nothing -> list<record<src: string, dst: string>> {
-    let svg = [{src: $"assets/icons/($id).svg", dst: $"usr/share/icons/hicolor/scalable/apps/($id).svg"}]
-    let pngs = $ICON_SIZES | each {|n| {src: $"assets/icons/($id)-($n).png", dst: $"usr/share/icons/hicolor/($n)x($n)/apps/($id).png"} }
+# The installed icon's theme name: APP.icon (e.g. a reverse-DNS id) or APP.id.
+export def icon-name [app: record]: nothing -> string { $app.icon? | default $app.id }
+
+# The app's icon files that exist (assets/icons/<id>…), as {src, dst} under
+# /usr/share/icons, installed under the icon name.
+export def icon-files [app: record, existing: list<string>]: nothing -> list<record<src: string, dst: string>> {
+    let id = $app.id
+    let name = icon-name $app
+    let svg = [{src: $"assets/icons/($id).svg", dst: $"usr/share/icons/hicolor/scalable/apps/($name).svg"}]
+    let pngs = $ICON_SIZES | each {|n| {src: $"assets/icons/($id)-($n).png", dst: $"usr/share/icons/hicolor/($n)x($n)/apps/($name).png"} }
     $svg ++ $pngs | where src in $existing
 }
 
@@ -137,10 +155,10 @@ export def icon-files [id: string, existing: list<string>]: nothing -> list<reco
 export def package-files [app: record, bin: record, target: string, existing: list<string>]: nothing -> list<record> {
     let exe = [{src: $"target/($target)/release/($bin.bin)", dst: $"usr/bin/($bin.bin)"}]
     let entry = if $bin.kind in [gui tui] {
-        [{text: (linux-file $"($bin.bin).desktop" (desktop-entry $app $bin)), dst: $"usr/share/applications/($bin.bin).desktop"}]
+        [{text: (linux-file $"(entry-id $app $bin).desktop" (desktop-entry $app $bin)), dst: $"usr/share/applications/(entry-id $app $bin).desktop"}]
     } else { [] }
     let gui = if $bin.kind == "gui" {
-        [{text: (linux-file $"($bin.bin).metainfo.xml" (metainfo $app $bin)), dst: $"usr/share/metainfo/($bin.bin).metainfo.xml"}] ++ (icon-files $app.id $existing)
+        [{text: (linux-file $"(entry-id $app $bin).metainfo.xml" (metainfo $app $bin)), dst: $"usr/share/metainfo/(entry-id $app $bin).metainfo.xml"}] ++ (icon-files $app $existing)
     } else { [] }
     $exe ++ $entry ++ $gui
 }
@@ -266,15 +284,16 @@ export def bump-pkgbuild [text: string, version: string, sha: string]: nothing -
 # Generated .desktop/metainfo files are written from heredocs.
 export def pkgbuild [app: record, bins: list<record>, version: string, sha: string, existing: list<string>]: nothing -> string {
     let gui = $bins | any {|b| $b.kind == "gui" }
-    let depends = if $gui { "'gcc-libs' 'libxkbcommon' 'wayland' 'libx11' 'vulkan-icd-loader' 'fontconfig'" } else { "'gcc-libs'" }
+    # libgit2 links zlib; a GUI dlopen()s the display libraries.
+    let depends = if $gui { "'gcc-libs' 'zlib' 'libxkbcommon' 'wayland' 'libx11' 'vulkan-icd-loader' 'fontconfig'" } else { "'gcc-libs' 'zlib'" }
     let crates = $bins | get crate | uniq | each {|c| $"--package ($c)" } | str join " "
     let installs = $bins | each {|b|
         let exe = [$"    install -Dm755 \"target/release/($b.bin)\" \"$pkgdir/usr/bin/($b.bin)\""]
         let entry = if $b.kind in [gui tui] {
-            [$"    install -Dm644 /dev/stdin \"$pkgdir/usr/share/applications/($b.bin).desktop\" <<'EOF'\n(linux-file $"($b.bin).desktop" (desktop-entry $app $b) | str trim)\nEOF"]
+            [$"    install -Dm644 /dev/stdin \"$pkgdir/usr/share/applications/(entry-id $app $b).desktop\" <<'EOF'\n(linux-file $"(entry-id $app $b).desktop" (desktop-entry $app $b) | str trim)\nEOF"]
         } else { [] }
         let meta = if $b.kind == "gui" {
-            [$"    install -Dm644 /dev/stdin \"$pkgdir/usr/share/metainfo/($b.bin).metainfo.xml\" <<'EOF'\n(linux-file $"($b.bin).metainfo.xml" (metainfo $app $b) | str trim)\nEOF"] ++ (icon-files $app.id $existing | each {|i| $"    install -Dm644 \"($i.src)\" \"$pkgdir/($i.dst)\"" })
+            [$"    install -Dm644 /dev/stdin \"$pkgdir/usr/share/metainfo/(entry-id $app $b).metainfo.xml\" <<'EOF'\n(linux-file $"(entry-id $app $b).metainfo.xml" (metainfo $app $b) | str trim)\nEOF"] ++ (icon-files $app $existing | each {|i| $"    install -Dm644 \"($i.src)\" \"$pkgdir/($i.dst)\"" })
         } else { [] }
         $exe ++ $entry ++ $meta
     } | flatten | str join "\n"
@@ -361,7 +380,8 @@ def "main linux" [version: string, target: string, --appimage] {
         let pkg = deb-name $b.bin
         mkdir $"($root)/usr/share/doc/($pkg)"
         cp LICENSE $"($root)/usr/share/doc/($pkg)/copyright"
-        deb-control $APP $b $version (deb-arch $target) | save --force $"($root)/DEBIAN/control"
+        let kib = ^du -sk $root | split row "\t" | first | into int
+        deb-control $APP $b $version (deb-arch $target) --installed-kib $kib | save --force $"($root)/DEBIAN/control"
         let deb = $"dist/($pkg)_($v)_(deb-arch $target).deb"
         ^dpkg-deb --root-owner-group --build $root $deb
         # alien writes into the working directory: give each conversion its own.
@@ -407,9 +427,9 @@ def appimages [version: string, target: string, existing: list<string>] {
         let dir = $"dist/AppDir-($b.bin)"
         rm -rf $dir
         stage $dir [{src: (built $b.bin $target), dst: $"usr/bin/($b.bin)"}]
-        let entry = linux-file $"($b.bin).desktop" (desktop-entry $APP $b) | str replace --regex '(?m)^Icon=.*$' $"Icon=($APP.id)"
-        $entry | save --force $"($dir)/($b.bin).desktop"
-        if $icon in $existing { cp $icon $"($dir)/($APP.id).png" } else { $PLACEHOLDER_ICON | save --force $"($dir)/($APP.id).png" }
+        let entry = linux-file $"(entry-id $APP $b).desktop" (desktop-entry $APP $b) | str replace --regex '(?m)^Icon=.*$' $"Icon=(icon-name $APP)"
+        $entry | save --force $"($dir)/(entry-id $APP $b).desktop"
+        if $icon in $existing { cp $icon $"($dir)/(icon-name $APP).png" } else { $PLACEHOLDER_ICON | save --force $"($dir)/(icon-name $APP).png" }
         $"#!/bin/sh\nexec \"$\(dirname \"$\(readlink -f \"$0\")\")/usr/bin/($b.bin)\" \"$@\"\n" | save --force $"($dir)/AppRun"
         ^chmod +x $"($dir)/AppRun"
         let out = $"dist/(appimage-name $b.bin $version $arch)"
@@ -470,20 +490,6 @@ def "main windows" [version: string] {
     let makensis = if (which makensis | is-not-empty) { "makensis" } else { 'C:\Program Files (x86)\NSIS\makensis.exe' }
     run-external $makensis dist/installer.nsi
     print -e $"✅ dist/(setup-name $APP $version)"
-}
-
-# Whether every secret the AUR push needs is set (empty strings count as unset).
-export def aur-secrets-set [username: string, email: string, key: string]: nothing -> bool {
-    [$username $email $key] | all {|v| ($v | str trim) != "" }
-}
-
-# `ok=true|false` for $GITHUB_OUTPUT; warns with a notice when the AUR push is skipped.
-def "main aur-ready" [] {
-    let ok = aur-secrets-set ($env.AUR_USERNAME? | default "") ($env.AUR_EMAIL? | default "") ($env.AUR_SSH_PRIVATE_KEY? | default "")
-    if not $ok {
-        print -e "::notice title=AUR skipped::AUR_USERNAME, AUR_EMAIL or AUR_SSH_PRIVATE_KEY is not set; the PKGBUILD is attached to the release instead."
-    }
-    print $"ok=($ok)"
 }
 
 def "main aur" [version: string] {

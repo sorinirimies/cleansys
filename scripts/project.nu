@@ -33,7 +33,11 @@ export const APP = {
     categories: [
         System,
         Utility
-    ]
+    ],
+    desktop_ids: {
+        cleansys-gui: "io.github.sorinirimies.CleanSys"
+    },
+    icon: "io.github.sorinirimies.CleanSys"
 }
 
 # Crates published to crates.io, dependencies first.

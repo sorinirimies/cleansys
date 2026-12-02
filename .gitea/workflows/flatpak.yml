@@ -1,0 +1,67 @@
+name: Flatpak
+
+# Builds the Flathub manifest the way Flathub will (the release tag, offline from
+# cargo-sources.json) and runs Flathub's linter on the manifest and the build.
+# Runs after each release (catching a broken manifest before Flathub's builders do) and
+# by hand for any tag; the bundle is an artifact (`flatpak install --user cleansys.flatpak`).
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (e.g. v1.6.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Manifest and cargo sources
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
+      - name: Install flatpak-cargo-generator dependencies
+        run: pip install --quiet aiohttp toml tomlkit
+      - name: Manifest pinned to the tag
+        run: nu scripts/ci/update_flathub.nu prepare "${{ github.event.inputs.tag || github.event.workflow_run.head_branch }}" --out flathub
+      - uses: actions/upload-artifact@v3
+        with:
+          name: flathub-files
+          path: flathub
+          if-no-files-found: error
+
+  build:
+    name: Build and lint
+    needs: prepare
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v3
+        with:
+          name: flathub-files
+          path: flathub
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: flathub/io.github.sorinirimies.CleanSys.yml
+          bundle: cleansys.flatpak
+          cache-key: flatpak-${{ github.event.inputs.tag || github.event.workflow_run.head_branch }}
+          # What Flathub's builders do; the linter requires mirrored screenshots.
+          mirror-screenshots-url: https://dl.flathub.org/media
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
+      - name: Flathub linter
+        run: nu scripts/ci/flatpak_lint.nu flathub/io.github.sorinirimies.CleanSys.yml repo

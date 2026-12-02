@@ -1,0 +1,43 @@
+# Flathub manifest for the CleanSys GUI (Flathub only takes graphical apps; the
+# terminal UI and web UI come from the other channels).
+# tag/commit and cargo-sources.json are refreshed on each release by
+# scripts/ci/update_flathub.nu.
+app-id: io.github.sorinirimies.CleanSys
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: cleansys-gui
+
+# A cleaner has to reach caches under the home folder, hidden ones included, so the
+# whole home is granted. System (root) cleaners are out of reach inside a sandbox.
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=home
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/cleansys/cargo
+
+modules:
+  - name: cleansys
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --verbose -p cleansys-gui
+      - install -Dm755 target/release/cleansys-gui -t /app/bin
+      - install -Dm644 packaging/linux/io.github.sorinirimies.CleanSys.desktop -t /app/share/applications
+      - install -Dm644 packaging/linux/io.github.sorinirimies.CleanSys.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 assets/icons/cleansys.svg /app/share/icons/hicolor/scalable/apps/io.github.sorinirimies.CleanSys.svg
+      - for n in 16 22 24 32 48 64 96 128 256 512; do install -Dm644 assets/icons/cleansys-$n.png /app/share/icons/hicolor/${n}x${n}/apps/io.github.sorinirimies.CleanSys.png; done
+    sources:
+      - type: git
+        url: https://github.com/sorinirimies/cleansys.git
+        tag: v0.25.4
+        commit: 4693290527060fb91325ee504ed37b91c6a6bb55
+      - cargo-sources.json

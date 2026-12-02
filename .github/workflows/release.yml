@@ -228,6 +228,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # Homebrew cask and formulae, the Scoop manifest and the cleansys-bin
+      # PKGBUILD, hashed from the files above; the store jobs push them.
+      - name: Package-manager manifests
+        run: nu scripts/ci/stores.nu manifests ${{ needs.validate.outputs.version }} --dist dist --out manifests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: manifests
+          path: manifests
+          if-no-files-found: error
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.validate.outputs.tag }}
@@ -255,12 +264,11 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
         run: nu scripts/ci/publish_crate.nu
 
-  # Attaches the PKGBUILD to the GitHub release (`makepkg -si` works without
-  # the AUR), then pushes it to the AUR when the AUR_USERNAME, AUR_EMAIL and
-  # AUR_SSH_PRIVATE_KEY secrets are set; without them the push is skipped with a
-  # notice instead of failing.
-  aur:
-    name: AUR
+  # Needs the TAP_GITHUB_TOKEN secret (fine-grained token, contents: write on
+  # sorinirimies/homebrew-tap and sorinirimies/scoop-bucket, shared with nuance);
+  # without it the push is skipped with a warning.
+  homebrew:
+    name: Homebrew tap
     needs: [validate, publish]
     runs-on: ubuntu-latest
     steps:
@@ -270,21 +278,84 @@ jobs:
       - uses: hustcer/setup-nu@v3
         with:
           version: "0.116.1"
+      - uses: actions/download-artifact@v8
+        with:
+          name: manifests
+          path: manifests
+      - name: Push the cask and formulae
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: nu scripts/ci/push_manifest.nu sorinirimies/homebrew-tap manifests/homebrew ${{ needs.validate.outputs.version }}
+
+  scoop:
+    name: Scoop bucket
+    needs: [validate, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
+      - uses: actions/download-artifact@v8
+        with:
+          name: manifests
+          path: manifests
+      - name: Push the manifest
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: nu scripts/ci/push_manifest.nu sorinirimies/scoop-bucket manifests/scoop ${{ needs.validate.outputs.version }}
+
+  # Needs the WINGET_TOKEN secret (classic token, public_repo) and a fork of
+  # microsoft/winget-pkgs; the first version is submitted by hand (komac new,
+  # see packaging/STORES.md), later ones by this job.
+  winget:
+    name: winget
+    needs: [validate, publish]
+    runs-on: ubuntu-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - name: Open the winget-pkgs pull request
+        if: env.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: SorinIrimies.CleanSys
+          installers-regex: '-setup\.exe$'
+          release-tag: ${{ needs.validate.outputs.tag }}
+          token: ${{ secrets.WINGET_TOKEN }}
+
+  # Needs the AUR_USERNAME, AUR_EMAIL and AUR_SSH_PRIVATE_KEY secrets (the key of
+  # an AUR account); without them only the PKGBUILD attachment runs. cleansys builds
+  # from source, cleansys-bin unpacks the release's .deb files.
+  aur:
+    name: AUR
+    needs: [validate, publish]
+    runs-on: ubuntu-latest
+    env:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
       - name: PKGBUILD for this version
         run: nu scripts/ci/package_desktop.nu aur ${{ needs.validate.outputs.version }}
+      - uses: actions/download-artifact@v8
+        if: env.AUR_SSH_PRIVATE_KEY != ''
+        with:
+          name: manifests
+          path: manifests
+      # `makepkg -si` works without the AUR: the PKGBUILD rides along with the release.
       - name: Attach the PKGBUILD to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload ${{ needs.validate.outputs.tag }} dist/aur/PKGBUILD --clobber
-      - name: AUR secrets set?
-        id: secrets
-        env:
-          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
-          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
-          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-        run: nu scripts/ci/package_desktop.nu aur-ready >> "$GITHUB_OUTPUT"
-      - name: Deploy to the AUR
-        if: steps.secrets.outputs.ok == 'true'
+      - name: Deploy cleansys
+        if: env.AUR_SSH_PRIVATE_KEY != ''
         uses: KSXGitHub/github-actions-deploy-aur@v3
         with:
           pkgname: cleansys
@@ -293,3 +364,72 @@ jobs:
           commit_email: ${{ secrets.AUR_EMAIL }}
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           commit_message: Update to v${{ needs.validate.outputs.version }}
+      - name: Deploy cleansys-bin
+        if: env.AUR_SSH_PRIVATE_KEY != ''
+        uses: KSXGitHub/github-actions-deploy-aur@v3
+        with:
+          pkgname: cleansys-bin
+          pkgbuild: manifests/aur-bin/PKGBUILD
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: Update to v${{ needs.validate.outputs.version }}
+
+  # Needs the SNAPCRAFT_STORE_CREDENTIALS secret (`snapcraft export-login`); the
+  # names cleansys and cleansys-web are registered on snapcraft.io.
+  publish-snap:
+    name: Snap ${{ matrix.snap }}
+    needs: [validate, publish]
+    runs-on: ubuntu-latest
+    env:
+      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+    strategy:
+      fail-fast: false
+      matrix:
+        snap: [cleansys, cleansys-web]
+    steps:
+      - uses: actions/checkout@v7
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+      - uses: hustcer/setup-nu@v3
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        with:
+          version: "0.116.1"
+      - name: Snap project for this version
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        run: nu scripts/ci/snap_prepare.nu ${{ matrix.snap }} ${{ needs.validate.outputs.version }}
+      - name: Build the snap
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        id: build
+        uses: snapcore/action-build@v1
+      - name: Publish the snap
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        uses: snapcore/action-publish@v1
+        with:
+          snap: ${{ steps.build.outputs.snap }}
+          release: stable
+
+  # Needs the FLATHUB_TOKEN secret (push access to flathub/io.github.sorinirimies.CleanSys).
+  update-flathub:
+    name: Flathub
+    needs: [validate, publish]
+    runs-on: ubuntu-latest
+    env:
+      FLATHUB_TOKEN: ${{ secrets.FLATHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        if: env.FLATHUB_TOKEN != ''
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+          fetch-depth: 0
+      - uses: hustcer/setup-nu@v3
+        if: env.FLATHUB_TOKEN != ''
+        with:
+          version: "0.116.1"
+      - name: Install flatpak-cargo-generator dependencies
+        if: env.FLATHUB_TOKEN != ''
+        run: pip install --quiet aiohttp toml tomlkit
+      - name: Push the update to Flathub
+        if: env.FLATHUB_TOKEN != ''
+        run: nu scripts/ci/update_flathub.nu ${{ needs.validate.outputs.version }}

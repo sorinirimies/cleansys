@@ -1,0 +1,33 @@
+# CI copies this dir's snap/ to the repo root and sets the version (scripts/ci/snap_prepare.nu).
+# Classic confinement: a cleaner has to read and delete hidden cache folders all over the home
+# folder (~/.cache, ~/.npm, ...), which the strict `home` plug does not allow. Classic needs a
+# one-time approval request on forum.snapcraft.io (see packaging/STORES.md).
+name: cleansys
+base: core24
+version: '0.0.0'
+summary: Find and remove caches, build output and other disk hogs
+description: |
+  CleanSys shows how much each of ~370 cleaners can free (browser and app caches,
+  package-manager and build caches, old target/ and node_modules/ folders, logs)
+  before it deletes anything, never touches system folders, and can run on a schedule.
+  This snap is the terminal UI and command line.
+license: MIT
+grade: stable
+confinement: classic
+title: CleanSys
+
+apps:
+  cleansys:
+    command: bin/cleansys
+
+parts:
+  cleansys:
+    plugin: rust
+    source: .
+    rust-path: [crates/cleansys-tui]
+    build-packages:
+      - pkg-config
+      - cmake
+      - make
+      - perl
+      - libssl-dev

@@ -1,0 +1,31 @@
+# CI copies this dir's snap/ to the repo root and sets the version (scripts/ci/snap_prepare.nu).
+# Classic confinement for the same reason as the cleansys snap.
+name: cleansys-web
+base: core24
+version: '0.0.0'
+summary: Local web UI of the CleanSys system cleaner
+description: |
+  The CleanSys web UI: serves the same cleaners, sizes, scheduler and safety rules
+  as the terminal UI on http://127.0.0.1:3000, without any JavaScript.
+license: MIT
+grade: stable
+confinement: classic
+title: CleanSys web
+
+apps:
+  cleansys-web:
+    command: bin/cleansys-web
+
+parts:
+  cleansys-web:
+    plugin: rust
+    source: .
+    # Topcoat needs Rust 1.98+, newer than the distro's: the plugin installs it with rustup.
+    rust-channel: stable
+    rust-path: [crates/cleansys-web]
+    build-packages:
+      - pkg-config
+      - cmake
+      - make
+      - perl
+      - libssl-dev

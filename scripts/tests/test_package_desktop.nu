@@ -46,14 +46,15 @@ def "test package_desktop: architectures follow the target" [] {
     assert equal (rpm-arch x86_64-unknown-linux-gnu) x86_64
 }
 
-def "test package_desktop: only a gui depends on display libraries" [] {
+def "test package_desktop: every package needs glibc, only a gui the display libraries" [] {
     let gui = deb-control (app) (bin demo-gui) v1.2.3 amd64
     assert ($gui | str contains "Package: demo-gui\nVersion: 1.2.3\nArchitecture: amd64\n")
-    assert ($gui | str contains "Depends: libxkbcommon0\n")
+    assert ($gui | str contains "Depends: libc6 (>= 2.35), libgcc-s1, zlib1g, libxkbcommon0\n")
     assert ($gui | str contains "Recommends: libwayland-client0")
     assert ($gui | str contains "Maintainer: Me <me@example.com>")
-    let cli = deb-control (app) (bin demo) 1.2.3 arm64
-    assert not ($cli | str contains "Depends:")
+    assert not ($gui | str contains "Installed-Size")
+    let cli = deb-control (app) (bin demo) 1.2.3 arm64 --installed-kib 2048
+    assert ($cli | str contains "Installed-Size: 2048\nDepends: libc6 (>= 2.35), libgcc-s1, zlib1g\n") "a cli needs only the base libraries"
     assert not ($cli | str contains "Recommends:")
 }
 
@@ -66,6 +67,11 @@ def "test package_desktop: a tui entry opens a terminal, a gui entry its window"
     assert ($gui | str contains "Terminal=false")
     assert ($gui | str contains "Icon=demo\n")
     assert ($gui | str contains "StartupWMClass=demo-gui")
+}
+
+def "test package_desktop: StartupWMClass is the reverse-DNS desktop id, the Wayland app_id" [] {
+    let gui = desktop-entry (app | insert desktop_ids {demo-gui: "io.github.me.Demo"}) (bin demo-gui)
+    assert ($gui | str contains "StartupWMClass=io.github.me.Demo\n")
 }
 
 def "test package_desktop: metainfo is valid xml naming the launcher" [] {
@@ -90,9 +96,24 @@ def "test package_desktop: package files by kind" [] {
     assert equal $exe.src target/aarch64-unknown-linux-gnu/release/demo
 }
 
+def "test package_desktop: a desktop id names the entry and metainfo files" [] {
+    let a = app | insert desktop_ids {demo-gui: "io.github.me.Demo"}
+    assert equal (entry-id $a (bin demo-gui)) "io.github.me.Demo"
+    assert equal (entry-id $a (bin demo-tui)) "demo-tui" "binaries without one keep their name"
+    let dsts = package-files $a (bin demo-gui) x86_64-unknown-linux-gnu [] | get dst
+    assert ("usr/share/applications/io.github.me.Demo.desktop" in $dsts)
+    assert ("usr/share/metainfo/io.github.me.Demo.metainfo.xml" in $dsts)
+    let x = metainfo $a (bin demo-gui) | from xml
+    assert equal ($x.content | where tag == id | get 0.content.0.content) "io.github.me.Demo"
+    assert equal ($x.content | where tag == launchable | get 0.content.0.content) "io.github.me.Demo.desktop"
+}
+
 def "test package_desktop: only icons that exist are packaged" [] {
-    assert equal (icon-files demo []) []
-    assert equal (icon-files demo ["assets/icons/demo-16.png"] | get dst) [usr/share/icons/hicolor/16x16/apps/demo.png]
+    assert equal (icon-files (app) []) []
+    assert equal (icon-files (app) ["assets/icons/demo-16.png"] | get dst) [usr/share/icons/hicolor/16x16/apps/demo.png]
+    let named = app | insert icon "io.github.me.Demo"
+    assert equal (icon-files $named ["assets/icons/demo.svg"]) [{src: "assets/icons/demo.svg", dst: "usr/share/icons/hicolor/scalable/apps/io.github.me.Demo.svg"}] "APP.icon names the installed icon"
+    assert (desktop-entry $named (bin demo-gui) | str contains "Icon=io.github.me.Demo\n")
 }
 
 def "test package_desktop: the placeholder icon is a png" [] {
@@ -157,7 +178,7 @@ def "test package_desktop: the generated pkgbuild builds and installs every bina
     assert ($p | str contains "usr/share/applications/demo-tui.desktop\" <<'EOF'\n[Desktop Entry]")
     assert ($p | str contains "\"assets/icons/demo.svg\"")
     let cli_only = pkgbuild (app) [(bin demo)] 1.0.0 abc []
-    assert ($cli_only | str contains "depends=('gcc-libs')")
+    assert ($cli_only | str contains "depends=('gcc-libs' 'zlib')")
     assert not ($cli_only | str contains "<<'EOF'")
 }
 
@@ -184,10 +205,3 @@ def "test desktop: package names are valid debian names" [] {
 }
 
 def main [] { run-tests }
-
-def "test package_desktop: the aur push needs every secret" [] {
-    assert (aur-secrets-set user mail key)
-    assert not (aur-secrets-set "" mail key)
-    assert not (aur-secrets-set user "  " key)
-    assert not (aur-secrets-set user mail "")
-}
