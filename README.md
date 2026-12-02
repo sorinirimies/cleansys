@@ -70,8 +70,15 @@ sudo apt install cleansys cleansys-gui cleansys-web
 **From source:** `git clone https://github.com/sorinirimies/cleansys && cd cleansys && cargo build --workspace --release`.
 
 **Notes.** The macOS app is not notarized: if macOS refuses to open it, run
-`xattr -dr com.apple.quarantine /Applications/CleanSys.app`. The snaps are *classic* (a cleaner must reach hidden cache folders)
-and the Flatpak is limited to your home folder, so the *System · root* cleaners need a native package.
+`xattr -dr com.apple.quarantine /Applications/CleanSys.app`. The Flatpak is limited to your home
+folder, so the *System · root* cleaners need a native package.
+
+**Why `--classic` for the snaps.** A normal (strict) snap runs in a sandbox that hides the hidden
+folders in your home (`~/.cache`, `~/.cargo`, `~/.npm`, the Trash) and `/var` and `/tmp` from the
+app — exactly what CleanSys cleans, so a sandboxed CleanSys would find nothing. *Classic* runs it
+like any other installed program, without that sandbox, and Snap asks you to type `--classic` to
+confirm you are fine with that. CleanSys still never deletes anything without showing it first.
+If you prefer no flag, the apt repository above gives the same app on Ubuntu.
 Release files, per app: `.deb` / `.rpm` (amd64, arm64), AppImage, `.tar.gz` (+ `.sha256`), one universal DMG, a Windows setup `.exe` and per-app `.zip`.
 
 ## 🚀 Quick start
