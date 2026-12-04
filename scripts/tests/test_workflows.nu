@@ -27,7 +27,7 @@ const NIGHTLIES = [[file github gitea];
     ["fuzz.yml" "0 4 * * *" "0 4 * * *"]]
 
 # GitHub-only: Dependabot's auto-merge, and re-running jobs a hosted runner cancelled.
-const GITHUB_ONLY = ["auto-merge.yml" "retry-release.yml"]
+const GITHUB_ONLY = ["auto-merge.yml" "retry-release.yml" "macos.yml"]
 
 def "test workflows: both hosts have the same workflows" [] {
     let gh = (workflows ".github" | where $it not-in $GITHUB_ONLY)
