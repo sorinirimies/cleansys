@@ -26,8 +26,8 @@ const NIGHTLIES = [[file github gitea];
     ["security.yml" "0 3 * * *" "0 3 * * *"]
     ["fuzz.yml" "0 4 * * *" "0 4 * * *"]]
 
-# GitHub-only: Dependabot's auto-merge, and re-running jobs a hosted runner cancelled.
-const GITHUB_ONLY = ["auto-merge.yml" "retry-release.yml" "macos.yml"]
+# GitHub-only: the Codeberg mirror push, Dependabot's auto-merge, and re-running jobs a hosted runner cancelled.
+const GITHUB_ONLY = ["auto-merge.yml" "retry-release.yml" "macos.yml" "mirror-codeberg.yml"]
 
 def "test workflows: both hosts have the same workflows" [] {
     let gh = (workflows ".github" | where $it not-in $GITHUB_ONLY)
