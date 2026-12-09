@@ -26,12 +26,27 @@ Sleep 5s
 Type "C"
 Sleep 2s
 
-# Repeat: weekly -> monthly -> daily
+# Repeat: weekly -> monthly, then back through daily to every-N-minutes and hourly
 Right
 Sleep 1s
 Left
 Sleep 500ms
 Left
+Sleep 500ms
+Left
+Sleep 500ms
+Left
+Sleep 1200ms
+Down
+Sleep 500ms
+Right
+Right
+Sleep 1200ms
+Up
+Sleep 500ms
+Right
+Sleep 1200ms
+Right
 Sleep 1200ms
 
 # Hour 03 -> 06, minute 30 -> 40

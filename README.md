@@ -107,7 +107,7 @@ sudo cleansys            # also unlock the system (root) cleaners
 </tr>
 <tr>
 <td><b>User land vs root</b> — a password only when a root cleaner runs<br><img src="demo/previews/tui-system-root.gif" alt="TUI root cleaners"></td>
-<td><b>Automatic cleaning</b> — daily, weekly or monthly<br><img src="demo/previews/tui-schedule.gif" alt="TUI schedule"></td>
+<td><b>Automatic cleaning</b> — every few minutes, hourly, daily, weekly or monthly<br><img src="demo/previews/tui-schedule.gif" alt="TUI schedule"></td>
 </tr>
 </table>
 
@@ -120,7 +120,7 @@ Every screenshot runs on a synthetic home folder ([`demo/fixture.nu`](demo/fixtu
 - **Project build output** — `target/`, `node_modules/`, `.venv/`… next to a marker file, by default only in projects idle for 14 days.
 - **Recommended preset** — `r` / ✨ ticks only safe, user-land cleaners with something to free. Risk levels: `safe`, `moderate` (`~`), `caution` (`!`, never in bulk or unattended runs).
 - **Scan what you want** — slow categories start unscanned; switch any category or cleaner on or off ([how](docs/USAGE.md#choosing-what-is-scanned)). A clean stops a running scan; a new one starts when it ends.
-- **Automatic cleaning** — daily, weekly or monthly via systemd/cron, launchd or Task Scheduler ([how](docs/USAGE.md#automatic-cleaning)).
+- **Automatic cleaning** — every few minutes, hourly, daily, weekly or monthly via systemd/cron, launchd or Task Scheduler ([how](docs/USAGE.md#automatic-cleaning)).
 - **Disk usage and deep clean** — `cleansys usage` shows where the space went; Large & Old Files and duplicates are opt-in.
 - **Four front-ends, one engine** — TUI, GUI, web UI and CLI share cleaners, scanner, scheduler, settings, safety rules and 104 themes.
 - **Scriptable** — `--json`, stable cleaner ids, exit codes.

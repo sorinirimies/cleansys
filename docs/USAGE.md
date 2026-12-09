@@ -179,7 +179,7 @@ All three UIs use the same three tiers:
 ```bash
 cleansys schedule install --every weekly --day sun --at 03:30     # recommended (safe) scope
 cleansys schedule install --every daily --at 02:00 --scope extended
-cleansys schedule install --every hourly --at 0:15                   # every hour at :15
+cleansys schedule install --every hourly --at 0:15                # every hour at :15
 cleansys schedule install --every minutes --interval 10        # every 10 minutes (1-59)
 cleansys schedule install --scope selected -i proj-rust -i dev-gradle-caches
 cleansys schedule show        # when, what, active?, last run
