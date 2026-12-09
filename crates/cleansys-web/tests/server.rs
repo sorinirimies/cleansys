@@ -384,6 +384,10 @@ async fn schedule_page_renders_the_form() {
     assert_eq!(r.status, 200);
     assert!(r.body.contains("Automatic cleaning"));
     assert!(r.body.contains("name=\"every\"") && r.body.contains("Recommended"));
+    for v in ["minutes", "hourly", "daily", "weekly", "monthly"] {
+        assert!(r.body.contains(&format!("value=\"{v}\"")), "missing {v}");
+    }
+    assert!(r.body.contains("name=\"interval\""));
 }
 
 #[tokio::test]

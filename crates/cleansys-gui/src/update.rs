@@ -428,6 +428,10 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
             state.schedule_draft.minute = m.min(59);
             Task::none()
         }
+        Message::ScheduleInterval(n) => {
+            state.schedule_draft.interval_minutes = n.clamp(1, 59);
+            Task::none()
+        }
         Message::ScheduleWeekday(d) => {
             state.schedule_draft.weekday = d.min(6);
             Task::none()
@@ -1818,6 +1822,19 @@ mod tests {
         assert_eq!(state.schedule_draft.day_of_month, 28);
         let _ = update(&mut state, Message::CloseSchedule);
         assert!(!state.schedule_open);
+    }
+
+    #[test]
+    fn schedule_interval_is_clamped_to_1_59() {
+        use cleansys_core::engine::schedule::Frequency;
+        let mut state = CleanSysGui::new();
+        let _ = update(&mut state, Message::ScheduleFrequency(Frequency::Minutes));
+        let _ = update(&mut state, Message::ScheduleInterval(0));
+        assert_eq!(state.schedule_draft.interval_minutes, 1);
+        let _ = update(&mut state, Message::ScheduleInterval(200));
+        assert_eq!(state.schedule_draft.interval_minutes, 59);
+        let _ = update(&mut state, Message::ScheduleInterval(10));
+        assert_eq!(state.schedule_draft.describe(), "Every 10 minutes");
     }
 
     #[test]

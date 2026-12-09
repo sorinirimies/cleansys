@@ -395,6 +395,39 @@ fn schedule_overlay_fields_adjust_and_wrap() {
 }
 
 #[test]
+fn schedule_overlay_minutes_and_hourly_show_the_right_rows() {
+    use cleansys_core::engine::schedule::Frequency;
+    use cleansys_tui::app::ScheduleField as F;
+    let mut app = App::new();
+
+    app.schedule_draft.frequency = Frequency::Minutes;
+    let f = app.schedule_fields();
+    assert_eq!(&f[..2], &[F::Frequency, F::Interval]);
+    assert!(!f.contains(&F::Hour) && !f.contains(&F::Minute) && !f.contains(&F::Day));
+
+    // Interval wraps within 1..=59.
+    app.schedule_field = 1;
+    app.schedule_draft.interval_minutes = 59;
+    app.schedule_adjust(1);
+    assert_eq!(app.schedule_draft.interval_minutes, 1);
+    app.schedule_adjust(-1);
+    assert_eq!(app.schedule_draft.interval_minutes, 59);
+
+    app.schedule_draft.frequency = Frequency::Hourly;
+    let f = app.schedule_fields();
+    assert_eq!(&f[..2], &[F::Frequency, F::Minute]);
+    assert!(!f.contains(&F::Hour) && !f.contains(&F::Day));
+
+    // Frequency cycles through all five and wraps.
+    app.schedule_field = 0;
+    app.schedule_draft.frequency = Frequency::Minutes;
+    app.schedule_adjust(-1);
+    assert_eq!(app.schedule_draft.frequency, Frequency::Monthly);
+    app.schedule_adjust(1);
+    assert_eq!(app.schedule_draft.frequency, Frequency::Minutes);
+}
+
+#[test]
 fn recommended_selects_only_safe_user_land() {
     let mut app = App::new();
     // CI containers often run as root, which would (correctly) include root cleaners.

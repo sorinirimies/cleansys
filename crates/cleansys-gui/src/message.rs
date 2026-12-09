@@ -134,6 +134,8 @@ pub enum Message {
     ScheduleFrequency(cleansys_core::engine::schedule::Frequency),
     ScheduleHour(u8),
     ScheduleMinute(u8),
+    /// Interval (1–59 min) for minute-based schedules.
+    ScheduleInterval(u8),
     /// Weekday (0 = Sunday) for weekly schedules.
     ScheduleWeekday(u8),
     /// Day of month (1–28) for monthly schedules.

@@ -132,7 +132,21 @@ pub fn classify_sudo_failure(stderr: &str) -> AuthFailure {
 /// [`cache_sudo_password`]).
 pub fn check_sudo_password(password: &str) -> Result<std::result::Result<(), AuthFailure>> {
     let password = password.trim_end_matches(['\r', '\n']);
-    let mut child = Command::new("sudo")
+    let r = check_password_with("sudo", password)?;
+    if r.is_ok() {
+        cache_sudo_password(password.to_string());
+    }
+    Ok(r)
+}
+
+/// [`check_sudo_password`] against any `sudo`-compatible program (tests pass a fake one,
+/// so no real failed login is ever recorded). Does not touch the password cache.
+fn check_password_with(
+    program: impl AsRef<std::ffi::OsStr>,
+    password: &str,
+) -> Result<std::result::Result<(), AuthFailure>> {
+    let password = password.trim_end_matches(['\r', '\n']);
+    let mut child = Command::new(program)
         .args(["-S", "-v", "-p", ""])
         // sudo's messages must be parseable whatever the user's language.
         .env("LC_ALL", "C")
@@ -147,7 +161,6 @@ pub fn check_sudo_password(password: &str) -> Result<std::result::Result<(), Aut
     }
     let out = child.wait_with_output()?;
     if out.status.success() {
-        cache_sudo_password(password.to_string());
         return Ok(Ok(()));
     }
     Ok(Err(classify_sudo_failure(&String::from_utf8_lossy(
@@ -165,16 +178,41 @@ pub fn authenticate_sudo(password: &str) -> Result<bool> {
 mod tests {
     use super::*;
 
-    /// Runs the real `sudo` with a wrong password: every run counts as a failed login
-    /// towards a `pam_faillock` lockout, so it only runs when asked for
-    /// (`cargo test -- --ignored`).
+    /// A fake `sudo` script: reads one line from stdin like `sudo -S -v`, then runs `body`.
+    /// Never touches the real sudo, so no failed login counts towards `pam_faillock`.
+    #[cfg(unix)]
+    fn fake_sudo(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("sudo");
+        std::fs::write(&p, format!("#!/bin/sh\nread pw\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
     #[test]
     #[cfg(unix)]
-    #[ignore = "counts as a failed sudo login (pam_faillock); run with --ignored"]
-    fn authenticate_sudo_with_wrong_password_does_not_panic() {
-        // We can't guarantee the outcome (depends on the test machine's sudo
-        // config and cached credentials), just that the call completes.
-        let _ = authenticate_sudo("definitely-not-the-real-password-12345");
+    fn fake_sudo_accepts_rejects_and_classifies() {
+        let t = tempfile::tempdir().unwrap();
+        let ok = fake_sudo(
+            t.path(),
+            "[ \"$pw\" = secret ] && exit 0\necho 'Sorry, try again.' >&2\nexit 1",
+        );
+        assert!(check_password_with(&ok, "secret\r\n").unwrap().is_ok());
+        assert_eq!(
+            check_password_with(&ok, "wrong").unwrap(),
+            Err(AuthFailure::WrongPassword)
+        );
+        let nope = fake_sudo(t.path(), "echo 'x is not in the sudoers file' >&2\nexit 1");
+        assert_eq!(
+            check_password_with(&nope, "a").unwrap(),
+            Err(AuthFailure::NotAllowed)
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn missing_sudo_binary_is_an_error_not_a_panic() {
+        assert!(check_password_with("/nonexistent/sudo", "a").is_err());
     }
 
     #[test]

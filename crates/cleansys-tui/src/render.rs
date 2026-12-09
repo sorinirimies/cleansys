@@ -2069,12 +2069,15 @@ fn render_schedule(f: &mut Frame, app: &App, area: Rect) {
             ScheduleField::Frequency => (
                 "Repeat",
                 match d.frequency {
+                    Frequency::Minutes => "Every N minutes",
+                    Frequency::Hourly => "Hourly",
                     Frequency::Daily => "Daily",
                     Frequency::Weekly => "Weekly",
                     Frequency::Monthly => "Monthly",
                 }
                 .to_string(),
             ),
+            ScheduleField::Interval => ("Every (min)", d.interval_minutes.to_string()),
             ScheduleField::Hour => ("Hour", format!("{:02}", d.hour)),
             ScheduleField::Minute => ("Minute", format!("{:02}", d.minute)),
             ScheduleField::Day => match d.frequency {

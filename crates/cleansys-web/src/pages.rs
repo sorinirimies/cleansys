@@ -853,9 +853,15 @@ async fn schedule_page(cx: &Cx) -> Result<impl View> {
                 <form class="stack" method="post" action="/schedule/install">
                     <label for="every">"Repeat"</label>
                     <select id="every" name="every">
+                        <option value="minutes" selected=(d.frequency == Frequency::Minutes)>"Every N minutes"</option>
+                        <option value="hourly" selected=(d.frequency == Frequency::Hourly)>"Hourly (at the minute below)"</option>
                         <option value="daily" selected=(d.frequency == Frequency::Daily)>"Daily"</option>
                         <option value="weekly" selected=(d.frequency == Frequency::Weekly)>"Weekly"</option>
                         <option value="monthly" selected=(d.frequency == Frequency::Monthly)>"Monthly"</option>
+                    </select>
+                    <label for="interval">"Every N minutes (minutes mode)"</label>
+                    <select id="interval" name="interval">
+                        for n in schedule::interval_options(d.interval_minutes) { <option value=(n.to_string()) selected=(n == d.interval_minutes)>(n)</option> }
                     </select>
                     <label for="weekday">"Weekday (weekly)"</label>
                     <select id="weekday" name="weekday">
@@ -876,7 +882,7 @@ async fn schedule_page(cx: &Cx) -> Result<impl View> {
                         </select>
                         " : "
                         <select name="minute" aria-label="Minute">
-                            for m in (0..60u8).step_by(5) { <option value=(m.to_string()) selected=(m == d.minute)>(format!("{m:02}"))</option> }
+                            for m in schedule::minute_options(d.minute) { <option value=(m.to_string()) selected=(m == d.minute)>(format!("{m:02}"))</option> }
                         </select>
                     </span>
                     <label for="scope">"Cleans"</label>
@@ -919,6 +925,7 @@ struct ScheduleForm {
     every: String,
     hour: u8,
     minute: u8,
+    interval: Option<u8>,
     weekday: Option<u8>,
     day: Option<u8>,
     scope: String,
@@ -934,12 +941,17 @@ async fn schedule_install(cx: &Cx, Form(f): Form<ScheduleForm>) -> Result<SeeOth
     let st = shared(cx);
     let mut s = Schedule::load().unwrap_or_default();
     s.frequency = match f.every.as_str() {
+        "minutes" => Frequency::Minutes,
+        "hourly" => Frequency::Hourly,
         "daily" => Frequency::Daily,
         "monthly" => Frequency::Monthly,
         _ => Frequency::Weekly,
     };
     s.hour = f.hour;
     s.minute = f.minute;
+    if let Some(n) = f.interval {
+        s.interval_minutes = n.clamp(1, 59);
+    }
     if let Some(w) = f.weekday {
         s.weekday = w.min(6);
     }

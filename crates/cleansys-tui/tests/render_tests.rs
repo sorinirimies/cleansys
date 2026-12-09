@@ -780,6 +780,14 @@ fn renders_every_view_at_every_size_without_panic() {
         ("options", |a| a.options_open = true),
         ("info", |a| a.info_open = true),
         ("schedule", |a| a.schedule_open = true),
+        ("schedule-minutes", |a| {
+            a.schedule_open = true;
+            a.schedule_draft.frequency = cleansys_core::engine::schedule::Frequency::Minutes;
+        }),
+        ("schedule-hourly", |a| {
+            a.schedule_open = true;
+            a.schedule_draft.frequency = cleansys_core::engine::schedule::Frequency::Hourly;
+        }),
         ("themes", |a| a.theme_picker_open = true),
         ("preview", |a| a.preview_open = true),
         ("report", |a| a.report_open = true),

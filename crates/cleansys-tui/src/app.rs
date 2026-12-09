@@ -11,6 +11,8 @@ use cleansys_core::{CleanerCategory, CleanerFn, Scope, Status, check_root, forma
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduleField {
     Frequency,
+    /// Interval for "every N minutes" schedules.
+    Interval,
     Hour,
     Minute,
     /// Weekday (weekly) or day of month (monthly).
@@ -1321,12 +1323,14 @@ impl App {
     /// Rows shown for the current draft (day/backend rows are conditional).
     pub fn schedule_fields(&self) -> Vec<ScheduleField> {
         use cleansys_core::engine::schedule::Frequency;
-        let mut f = vec![
-            ScheduleField::Frequency,
-            ScheduleField::Hour,
-            ScheduleField::Minute,
-        ];
-        if self.schedule_draft.frequency != Frequency::Daily {
+        let freq = self.schedule_draft.frequency;
+        let mut f = vec![ScheduleField::Frequency];
+        match freq {
+            Frequency::Minutes => f.push(ScheduleField::Interval),
+            Frequency::Hourly => f.push(ScheduleField::Minute),
+            _ => f.extend([ScheduleField::Hour, ScheduleField::Minute]),
+        }
+        if matches!(freq, Frequency::Weekly | Frequency::Monthly) {
             f.push(ScheduleField::Day);
         }
         f.push(ScheduleField::Scope);
@@ -1360,9 +1364,18 @@ impl App {
         };
         match field {
             ScheduleField::Frequency => {
-                let order = [Frequency::Daily, Frequency::Weekly, Frequency::Monthly];
-                let i = order.iter().position(|f| *f == d.frequency).unwrap_or(1) as i32;
-                d.frequency = order[wrap(i + delta, 0, 2) as usize];
+                let order = [
+                    Frequency::Minutes,
+                    Frequency::Hourly,
+                    Frequency::Daily,
+                    Frequency::Weekly,
+                    Frequency::Monthly,
+                ];
+                let i = order.iter().position(|f| *f == d.frequency).unwrap_or(3) as i32;
+                d.frequency = order[wrap(i + delta, 0, 4) as usize];
+            }
+            ScheduleField::Interval => {
+                d.interval_minutes = wrap(i32::from(d.interval_minutes) + delta, 1, 59) as u8;
             }
             ScheduleField::Hour => d.hour = wrap(i32::from(d.hour) + delta, 0, 23) as u8,
             ScheduleField::Minute => {
@@ -1377,7 +1390,7 @@ impl App {
                 Frequency::Monthly => {
                     d.day_of_month = wrap(i32::from(d.day_of_month) + delta, 1, 28) as u8;
                 }
-                Frequency::Daily => {}
+                Frequency::Minutes | Frequency::Hourly | Frequency::Daily => {}
             },
             ScheduleField::Scope => {
                 let order = [Scope::Recommended, Scope::Extended, Scope::Selected];

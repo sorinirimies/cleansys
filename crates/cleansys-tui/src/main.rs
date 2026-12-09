@@ -143,12 +143,15 @@ enum ScheduleCmd {
     Show,
     /// Create or update the schedule (unspecified options keep their saved/default value)
     Install {
-        /// daily | weekly | monthly
-        #[arg(long, value_parser = ["daily", "weekly", "monthly"])]
+        /// minutes | hourly | daily | weekly | monthly
+        #[arg(long, value_parser = ["minutes", "hourly", "daily", "weekly", "monthly"])]
         every: Option<String>,
-        /// Time of day, HH:MM (24h)
+        /// Time of day, HH:MM (24h); hourly uses only the minute
         #[arg(long)]
         at: Option<String>,
+        /// With --every minutes: run every N minutes (1-59)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=59))]
+        interval: Option<u8>,
         /// Weekly: weekday (mon, tue, ...); monthly: day of month (1-28)
         #[arg(long)]
         day: Option<String>,
@@ -395,6 +398,7 @@ fn run_schedule_cmd(action: ScheduleCmd) -> Result<()> {
         ScheduleCmd::Install {
             every,
             at,
+            interval,
             day,
             scope,
             ids,
@@ -403,10 +407,15 @@ fn run_schedule_cmd(action: ScheduleCmd) -> Result<()> {
             let mut s = Schedule::load().unwrap_or_default();
             if let Some(e) = every {
                 s.frequency = match e.as_str() {
+                    "minutes" => Frequency::Minutes,
+                    "hourly" => Frequency::Hourly,
                     "daily" => Frequency::Daily,
                     "monthly" => Frequency::Monthly,
                     _ => Frequency::Weekly,
                 };
+            }
+            if let Some(n) = interval {
+                s.interval_minutes = n;
             }
             if let Some(t) = at {
                 (s.hour, s.minute) = sch::parse_time(&t)?;
@@ -415,7 +424,7 @@ fn run_schedule_cmd(action: ScheduleCmd) -> Result<()> {
                 match s.frequency {
                     Frequency::Weekly => s.weekday = sch::parse_weekday(&d)?,
                     Frequency::Monthly => s.day_of_month = d.parse()?,
-                    Frequency::Daily => {}
+                    Frequency::Minutes | Frequency::Hourly | Frequency::Daily => {}
                 }
             }
             if let Some(sc) = scope {

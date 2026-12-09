@@ -1577,6 +1577,8 @@ fn schedule_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, M
     let d = &state.schedule_draft;
 
     let freq_opts = vec![
+        choice(Frequency::Minutes, "Every few minutes"),
+        choice(Frequency::Hourly, "Hourly"),
         choice(Frequency::Daily, "Daily"),
         choice(Frequency::Weekly, "Weekly"),
         choice(Frequency::Monthly, "Monthly"),
@@ -1586,14 +1588,10 @@ fn schedule_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, M
     let hour_opts: Vec<_> = (0u8..24).map(|h| choice(h, format!("{h:02}"))).collect();
     let hour_sel = Some(choice(d.hour, format!("{:02}", d.hour)));
 
-    let mut minute_opts: Vec<_> = (0u8..60)
-        .step_by(5)
+    let minute_opts: Vec<_> = cleansys_core::engine::schedule::minute_options(d.minute)
+        .into_iter()
         .map(|m| choice(m, format!("{m:02}")))
         .collect();
-    if !minute_opts.iter().any(|o| o.value == d.minute) {
-        minute_opts.push(choice(d.minute, format!("{:02}", d.minute)));
-        minute_opts.sort_by_key(|o| o.value);
-    }
     let minute_sel = Some(choice(d.minute, format!("{:02}", d.minute)));
 
     let scope_opts = vec![
@@ -1664,11 +1662,55 @@ fn schedule_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, M
                 .align_y(Alignment::Center),
             );
         }
-        Frequency::Daily => {}
+        Frequency::Minutes => {
+            let opts: Vec<_> =
+                cleansys_core::engine::schedule::interval_options(d.interval_minutes)
+                    .into_iter()
+                    .map(|n| choice(n, format!("{n} min")))
+                    .collect();
+            let sel = Some(choice(
+                d.interval_minutes,
+                format!("{} min", d.interval_minutes),
+            ));
+            form = form.push(
+                row![
+                    text("Every")
+                        .size(13)
+                        .color(c.text_secondary)
+                        .width(Length::Fixed(110.0)),
+                    pick_list(opts, sel, |o: Choice<u8>| Message::ScheduleInterval(
+                        o.value
+                    ))
+                    .text_size(13.0)
+                    .width(Length::Fixed(160.0)),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
+        Frequency::Hourly | Frequency::Daily => {}
     }
 
-    form = form
-        .push(
+    // Time row: hour+minute (daily and up), minute only (hourly), none (every N minutes).
+    let time_row: Option<Element<'a, Message>> = match d.frequency {
+        Frequency::Minutes => None,
+        Frequency::Hourly => Some(
+            row![
+                text("Minute past")
+                    .size(13)
+                    .color(c.text_secondary)
+                    .width(Length::Fixed(110.0)),
+                pick_list(minute_opts, minute_sel, |o: Choice<u8>| {
+                    Message::ScheduleMinute(o.value)
+                })
+                .text_size(13.0)
+                .width(Length::Fixed(80.0)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into(),
+        ),
+        _ => Some(
             row![
                 text("Time")
                     .size(13)
@@ -1687,23 +1729,28 @@ fn schedule_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, M
                 .width(Length::Fixed(80.0)),
             ]
             .spacing(10)
-            .align_y(Alignment::Center),
-        )
-        .push(
-            row![
-                text("Cleans")
-                    .size(13)
-                    .color(c.text_secondary)
-                    .width(Length::Fixed(110.0)),
-                pick_list(scope_opts, scope_sel, |o: Choice<Scope>| {
-                    Message::ScheduleScope(o.value)
-                })
-                .text_size(13.0)
-                .width(Length::Fixed(320.0)),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        );
+            .align_y(Alignment::Center)
+            .into(),
+        ),
+    };
+    if let Some(r) = time_row {
+        form = form.push(r);
+    }
+    form = form.push(
+        row![
+            text("Cleans")
+                .size(13)
+                .color(c.text_secondary)
+                .width(Length::Fixed(110.0)),
+            pick_list(scope_opts, scope_sel, |o: Choice<Scope>| {
+                Message::ScheduleScope(o.value)
+            })
+            .text_size(13.0)
+            .width(Length::Fixed(320.0)),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    );
 
     if cfg!(all(unix, not(target_os = "macos"))) {
         let opts = vec![
@@ -2558,7 +2605,13 @@ mod tests {
     #[test]
     fn view_does_not_panic_for_schedule_dialog_in_every_frequency() {
         use cleansys_core::engine::schedule::Frequency;
-        for f in [Frequency::Daily, Frequency::Weekly, Frequency::Monthly] {
+        for f in [
+            Frequency::Minutes,
+            Frequency::Hourly,
+            Frequency::Daily,
+            Frequency::Weekly,
+            Frequency::Monthly,
+        ] {
             let mut state = CleanSysGui::new();
             state.schedule_open = true;
             state.schedule_draft.frequency = f;

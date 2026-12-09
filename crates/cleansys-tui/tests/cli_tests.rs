@@ -269,6 +269,39 @@ fn schedule_show_works_without_a_schedule() {
     cli(t.path()).args(["schedule", "show"]).assert().success();
 }
 
+#[test]
+fn schedule_install_rejects_bad_interval_and_frequency_before_touching_the_os() {
+    let t = tempfile::tempdir().unwrap();
+    for args in [
+        [
+            "schedule",
+            "install",
+            "--every",
+            "minutes",
+            "--interval",
+            "0",
+        ],
+        [
+            "schedule",
+            "install",
+            "--every",
+            "minutes",
+            "--interval",
+            "60",
+        ],
+        [
+            "schedule",
+            "install",
+            "--every",
+            "secondly",
+            "--interval",
+            "5",
+        ],
+    ] {
+        cli(t.path()).args(args).assert().failure();
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn scanning_lists_switches_a_category_off_and_refuses_unknown_names() {

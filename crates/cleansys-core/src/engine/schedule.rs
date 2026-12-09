@@ -30,6 +30,10 @@ const CRON_END: &str = "# <<< cleansys (managed) <<<";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Frequency {
+    /// Every `interval_minutes` minutes (1–59); hour/minute are ignored.
+    Minutes,
+    /// Every hour, at `minute` past (the `hour` field is ignored).
+    Hourly,
     Daily,
     Weekly,
     Monthly,
@@ -62,6 +66,8 @@ pub struct Schedule {
     pub frequency: Frequency,
     pub hour: u8,
     pub minute: u8,
+    /// Interval for [`Frequency::Minutes`] (1–59).
+    pub interval_minutes: u8,
     /// 0 = Sunday … 6 = Saturday (weekly).
     pub weekday: u8,
     /// 1–28 (monthly).
@@ -78,6 +84,7 @@ impl Default for Schedule {
             frequency: Frequency::Weekly,
             hour: 3,
             minute: 30,
+            interval_minutes: 15,
             weekday: 0,
             day_of_month: 1,
             scope: Scope::Recommended,
@@ -98,6 +105,26 @@ pub const WEEKDAYS: [&str; 7] = [
 ];
 
 /// Parse `3:30`, `03:30`, `0330`-less forms: `H:MM`/`HH:MM`.
+/// Interval choices offered by every front-end; the current value is always included.
+pub fn interval_options(current: u8) -> Vec<u8> {
+    let mut v = vec![1u8, 2, 5, 10, 15, 20, 30, 45];
+    if (1..=59).contains(&current) && !v.contains(&current) {
+        v.push(current);
+        v.sort_unstable();
+    }
+    v
+}
+
+/// Minute choices (5-minute steps); the current value is always included.
+pub fn minute_options(current: u8) -> Vec<u8> {
+    let mut v: Vec<u8> = (0..60).step_by(5).collect();
+    if current < 60 && !v.contains(&current) {
+        v.push(current);
+        v.sort_unstable();
+    }
+    v
+}
+
 pub fn parse_time(s: &str) -> Result<(u8, u8)> {
     let (h, m) = s
         .trim()
@@ -133,6 +160,9 @@ impl Schedule {
         if self.hour > 23 || self.minute > 59 {
             bail!("invalid time {:02}:{:02}", self.hour, self.minute);
         }
+        if !(1..=59).contains(&self.interval_minutes) {
+            bail!("interval must be 1–59 minutes");
+        }
         if self.weekday > 6 {
             bail!("weekday must be 0–6");
         }
@@ -149,6 +179,11 @@ impl Schedule {
     pub fn describe(&self) -> String {
         let at = format!("{:02}:{:02}", self.hour, self.minute);
         match self.frequency {
+            Frequency::Minutes => match self.interval_minutes {
+                1 => "Every minute".to_string(),
+                n => format!("Every {n} minutes"),
+            },
+            Frequency::Hourly => format!("Hourly at :{:02}", self.minute),
             Frequency::Daily => format!("Daily at {at}"),
             Frequency::Weekly => format!(
                 "Weekly on {} at {at}",
@@ -267,12 +302,19 @@ fn xml_escape(s: &str) -> String {
 
 /// launchd plist for the schedule.
 pub fn launchd_plist(s: &Schedule, exe: &Path, log: &Path) -> String {
-    let mut cal = format!(
-        "    <key>Hour</key><integer>{}</integer>\n    <key>Minute</key><integer>{}</integer>\n",
-        s.hour, s.minute
-    );
+    let mut cal = String::new();
+    if !matches!(s.frequency, Frequency::Hourly | Frequency::Minutes) {
+        cal.push_str(&format!(
+            "    <key>Hour</key><integer>{}</integer>\n",
+            s.hour
+        ));
+    }
+    cal.push_str(&format!(
+        "    <key>Minute</key><integer>{}</integer>\n",
+        s.minute
+    ));
     match s.frequency {
-        Frequency::Daily => {}
+        Frequency::Minutes | Frequency::Hourly | Frequency::Daily => {}
         Frequency::Weekly => cal.push_str(&format!(
             "    <key>Weekday</key><integer>{}</integer>\n",
             s.weekday
@@ -282,6 +324,14 @@ pub fn launchd_plist(s: &Schedule, exe: &Path, log: &Path) -> String {
             s.day_of_month
         )),
     }
+    let trigger = if s.frequency == Frequency::Minutes {
+        format!(
+            "  <key>StartInterval</key><integer>{}</integer>",
+            u32::from(s.interval_minutes) * 60
+        )
+    } else {
+        format!("  <key>StartCalendarInterval</key>\n  <dict>\n{cal}  </dict>")
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -294,9 +344,7 @@ pub fn launchd_plist(s: &Schedule, exe: &Path, log: &Path) -> String {
     <string>auto</string>
     <string>--scheduled</string>
   </array>
-  <key>StartCalendarInterval</key>
-  <dict>
-{cal}  </dict>
+{trigger}
   <key>ProcessType</key><string>Background</string>
   <key>Nice</key><integer>19</integer>
   <key>LowPriorityIO</key><true/>
@@ -308,7 +356,7 @@ pub fn launchd_plist(s: &Schedule, exe: &Path, log: &Path) -> String {
         label = LAUNCHD_LABEL,
         exe = xml_escape(&exe.to_string_lossy()),
         log = xml_escape(&log.to_string_lossy()),
-        cal = cal
+        trigger = trigger
     )
 }
 
@@ -316,6 +364,8 @@ pub fn launchd_plist(s: &Schedule, exe: &Path, log: &Path) -> String {
 pub fn systemd_on_calendar(s: &Schedule) -> String {
     let t = format!("{:02}:{:02}:00", s.hour, s.minute);
     match s.frequency {
+        Frequency::Minutes => format!("*-*-* *:0/{}:00", s.interval_minutes),
+        Frequency::Hourly => format!("*-*-* *:{:02}:00", s.minute),
         Frequency::Daily => format!("*-*-* {t}"),
         Frequency::Weekly => {
             const D: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -331,10 +381,21 @@ pub fn systemd_units(s: &Schedule, exe: &Path) -> (String, String) {
         "[Unit]\nDescription=CleanSys scheduled cleanup\n\n[Service]\nType=oneshot\nExecStart=\"{}\" auto --scheduled\nNice=19\nIOSchedulingClass=idle\n",
         exe.display()
     );
+    let when = if s.frequency == Frequency::Minutes {
+        // Monotonic timer: no catch-up burst, no random delay.
+        format!(
+            "OnBootSec={n}min\nOnUnitActiveSec={n}min\n",
+            n = s.interval_minutes
+        )
+    } else {
+        format!(
+            "OnCalendar={}\nPersistent=true\nRandomizedDelaySec=300\n",
+            systemd_on_calendar(s)
+        )
+    };
     let timer = format!(
-        "[Unit]\nDescription=CleanSys scheduled cleanup ({})\n\n[Timer]\nOnCalendar={}\nPersistent=true\nRandomizedDelaySec=300\n\n[Install]\nWantedBy=timers.target\n",
-        s.describe(),
-        systemd_on_calendar(s)
+        "[Unit]\nDescription=CleanSys scheduled cleanup ({})\n\n[Timer]\n{when}\n[Install]\nWantedBy=timers.target\n",
+        s.describe()
     );
     (service, timer)
 }
@@ -342,14 +403,26 @@ pub fn systemd_units(s: &Schedule, exe: &Path) -> (String, String) {
 /// crontab line (without the managed-block markers).
 pub fn cron_line(s: &Schedule, exe: &Path, log: &Path) -> String {
     let (dom, dow) = match s.frequency {
-        Frequency::Daily => ("*".to_string(), "*".to_string()),
+        Frequency::Minutes | Frequency::Hourly | Frequency::Daily => {
+            ("*".to_string(), "*".to_string())
+        }
         Frequency::Weekly => ("*".to_string(), s.weekday.to_string()),
         Frequency::Monthly => (s.day_of_month.to_string(), "*".to_string()),
     };
+    let hour = if matches!(s.frequency, Frequency::Hourly | Frequency::Minutes) {
+        "*".to_string()
+    } else {
+        s.hour.to_string()
+    };
+    let minute = if s.frequency == Frequency::Minutes {
+        format!("*/{}", s.interval_minutes)
+    } else {
+        s.minute.to_string()
+    };
     format!(
         "{} {} {} * {}  '{}' auto --scheduled >> '{}' 2>&1",
-        s.minute,
-        s.hour,
+        minute,
+        hour,
         dom,
         dow,
         exe.display(),
@@ -367,6 +440,13 @@ pub fn schtasks_args(s: &Schedule, exe: &Path) -> Vec<String> {
         "/F".into(),
     ];
     match s.frequency {
+        Frequency::Minutes => a.extend([
+            "/SC".into(),
+            "MINUTE".into(),
+            "/MO".into(),
+            s.interval_minutes.to_string(),
+        ]),
+        Frequency::Hourly => a.extend(["/SC".into(), "HOURLY".into()]),
         Frequency::Daily => a.extend(["/SC".into(), "DAILY".into()]),
         Frequency::Weekly => a.extend([
             "/SC".into(),
@@ -383,7 +463,19 @@ pub fn schtasks_args(s: &Schedule, exe: &Path) -> Vec<String> {
     }
     a.extend([
         "/ST".into(),
-        format!("{:02}:{:02}", s.hour, s.minute),
+        format!(
+            "{:02}:{:02}",
+            if matches!(s.frequency, Frequency::Hourly | Frequency::Minutes) {
+                0
+            } else {
+                s.hour
+            },
+            if s.frequency == Frequency::Minutes {
+                0
+            } else {
+                s.minute
+            }
+        ),
         "/TR".into(),
         format!("\"{}\" auto --scheduled", exe.display()),
     ]);
@@ -705,6 +797,50 @@ mod tests {
             ..Schedule::default()
         };
         assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn hourly_generators() {
+        let h = sched(Frequency::Hourly);
+        assert_eq!(h.describe(), "Hourly at :05");
+        assert_eq!(systemd_on_calendar(&h), "*-*-* *:05:00");
+        let exe = Path::new("/bin/cleansys");
+        assert!(cron_line(&h, exe, Path::new("/l")).starts_with("5 * * * *"));
+        assert!(!launchd_plist(&h, exe, Path::new("/l")).contains("<key>Hour</key>"));
+        let a = schtasks_args(&h, exe);
+        assert!(a.contains(&"HOURLY".to_string()) && a.contains(&"00:05".to_string()));
+    }
+
+    #[test]
+    fn minutes_generators() {
+        let mut m = sched(Frequency::Minutes);
+        m.interval_minutes = 10;
+        assert_eq!(m.describe(), "Every 10 minutes");
+        let exe = Path::new("/bin/cleansys");
+        assert!(cron_line(&m, exe, Path::new("/l")).starts_with("*/10 * * * *"));
+        let l = launchd_plist(&m, exe, Path::new("/l"));
+        assert!(l.contains("<key>StartInterval</key><integer>600</integer>"));
+        assert!(!l.contains("StartCalendarInterval"));
+        let (_, t) = systemd_units(&m, exe);
+        assert!(t.contains("OnUnitActiveSec=10min") && !t.contains("OnCalendar"));
+        let a = schtasks_args(&m, exe);
+        assert!(a.contains(&"MINUTE".to_string()) && a.contains(&"10".to_string()));
+        m.interval_minutes = 1;
+        assert_eq!(m.describe(), "Every minute");
+        m.interval_minutes = 0;
+        assert!(m.validate().is_err());
+        m.interval_minutes = 60;
+        assert!(m.validate().is_err());
+    }
+
+    #[test]
+    fn option_lists_include_the_current_value() {
+        assert_eq!(interval_options(10), vec![1, 2, 5, 10, 15, 20, 30, 45]);
+        assert!(interval_options(7).contains(&7));
+        assert!(!interval_options(0).contains(&0));
+        assert_eq!(minute_options(5).len(), 12);
+        assert!(minute_options(7).contains(&7));
+        assert!(!minute_options(99).contains(&99));
     }
 
     #[test]
