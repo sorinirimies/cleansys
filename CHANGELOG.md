@@ -4,6 +4,53 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [0.26.0](https://github.com/sorinirimies/cleansys/compare/v0.25.4...v0.26.0) — 2026-12-09
+
+### ✨ Features
+
+- **schedule:** Hourly and every-N-minutes schedules in core, GUI, TUI and web ([`60f770e`](https://github.com/sorinirimies/cleansys/commit/60f770eaca4f3106760c3f3d7ba4e316ed5fdc5d))
+- New app icon (usage ring + sparkle), embedded in all three binaries, shown in README, GUI and web ([`c2ca63d`](https://github.com/sorinirimies/cleansys/commit/c2ca63dc6e0cf434e2f7446d29de48e579193b9b))
+- **gui:** Name the window io.github.sorinirimies.CleanSys on Wayland and X11 ([`eba33c8`](https://github.com/sorinirimies/cleansys/commit/eba33c850e2ce16feaad3d1347b495067790ff92))
+
+### 🐛 Bug fixes
+
+- **nix:** Link sqlite ([`9b9eb44`](https://github.com/sorinirimies/cleansys/commit/9b9eb44ab9ea1a50fcf17ad7e48936f747130689))
+- Show scan-off cleaners as switched off in the cleaner list (TUI, web, GUI) ([`421be8d`](https://github.com/sorinirimies/cleansys/commit/421be8dff06663e3df02bdbde626b6b76d71e39c))
+
+### 📚 Documentation
+
+- **readme:** Explain why the snaps need --classic ([`ad2e60d`](https://github.com/sorinirimies/cleansys/commit/ad2e60d5a59aba9773b4adbdfae51939dd22032f))
+- Shorter README with install first, details moved to docs/USAGE, CLEANERS and DEVELOPMENT ([`37ffc93`](https://github.com/sorinirimies/cleansys/commit/37ffc9311489e50dafb9fd664d397f59f541fe8b))
+
+### 🧪 Tests
+
+- Expect gitea-microlab remote ([`cbfde4b`](https://github.com/sorinirimies/cleansys/commit/cbfde4b39cf4313cde6d76314f9f018bba3947f8))
+
+### 📦 Dependencies
+
+- Nightly cargo update 2026-12-08 ([`a6e4333`](https://github.com/sorinirimies/cleansys/commit/a6e43338b5ab856611248876bb05d4e9ff3f9efd))
+- Nightly cargo update 2026-12-07 ([`ff5eff5`](https://github.com/sorinirimies/cleansys/commit/ff5eff594de1282acc6249a86ca0731ffee18d56))
+- Nightly cargo update 2026-12-06 ([`c47007c`](https://github.com/sorinirimies/cleansys/commit/c47007c59ba3772363b51660d366cc958e44ab09))
+- Nightly cargo update 2026-12-05 ([`f8b7443`](https://github.com/sorinirimies/cleansys/commit/f8b7443892b63e8df6c9b09199851b99274ff4f8))
+- Nightly cargo update 2026-12-04 ([`d82fe27`](https://github.com/sorinirimies/cleansys/commit/d82fe27f1237b084e9dd87b5c05f2ef5b08180a1))
+- Nightly cargo update 2026-12-02 ([`c8f0038`](https://github.com/sorinirimies/cleansys/commit/c8f00381b68825cf15f8155de1c5a0cc960da047))
+- Nightly cargo update 2026-12-01 ([`d6a0b36`](https://github.com/sorinirimies/cleansys/commit/d6a0b36b21445c0e49a17476e6387819d091b38f))
+- Nightly cargo update 2026-11-30 ([`01f4903`](https://github.com/sorinirimies/cleansys/commit/01f490305d543746bab043a98ed23353228a747c))
+- Nightly cargo update 2026-11-29 ([`2cbcfd8`](https://github.com/sorinirimies/cleansys/commit/2cbcfd8806dca4dadb6c4c944d73c5561a6bd69a))
+
+### 📦 Build
+
+- Add gitea-microlab remote to justfile and remotes script ([`0ed5720`](https://github.com/sorinirimies/cleansys/commit/0ed5720edb956f7ec68166e21279080a778e6467))
+
+### 🔄 CI and release
+
+- Move the Codeberg mirror push into a nu script, mark it GitHub-only ([`61396ea`](https://github.com/sorinirimies/cleansys/commit/61396ea8b28bbc1f46a71c7742ae106ddf9933b3))
+- Skip the Git LFS pre-push check when mirroring to Codeberg ([`37e41a5`](https://github.com/sorinirimies/cleansys/commit/37e41a5c5285405a95041b6f1f38050b4913955a))
+- Mirror the default branch and tags to Codeberg ([`f257e0b`](https://github.com/sorinirimies/cleansys/commit/f257e0bd2aafca984ba17adfb021d0155c9829b2))
+- Run macOS nightly in macos.yml, not on every push ([`bfbec9f`](https://github.com/sorinirimies/cleansys/commit/bfbec9f285ddf211aead6e829d95386c37ed04e7))
+- **packaging:** Publish like gitkraft - Homebrew, Scoop, winget, AUR (+bin), Snap, Flathub, apt repo, COPR, OBS and Nix ([`d8a4e98`](https://github.com/sorinirimies/cleansys/commit/d8a4e983cb846927889ce2349e66edcf9e2715b0))
+- Cancel superseded runs (concurrency group) ([`022fb01`](https://github.com/sorinirimies/cleansys/commit/022fb01e72c877e86b547069be2ee9129b40e6ec))
+
 ## [0.25.4](https://github.com/sorinirimies/cleansys/compare/v0.25.3...v0.25.4) — 2026-11-28
 
 ### 🐛 Bug fixes
@@ -340,7 +387,13 @@ All notable changes to this project are documented here. It is generated from
 - Nightly cargo update 2026-11-12 ([`d309ae6`](https://github.com/sorinirimies/cleansys/commit/d309ae6b45f6136427a4fd7fc1236cd4a9703613))
 - Nightly cargo update 2026-11-11 ([`d1cdd4e`](https://github.com/sorinirimies/cleansys/commit/d1cdd4ef40040d5ea102472db2293aa9d373176f))
 
-## [0.11.1](https://github.com/sorinirimies/cleansys/compare/v0.10.1...v0.11.1) — 2026-11-10
+## [0.11.1](https://github.com/sorinirimies/cleansys/compare/v0.11.0...v0.11.1) — 2026-11-10
+
+### 📦 Dependencies
+
+- Bump tui-nuances to 0.1.11 ([`5a19d2b`](https://github.com/sorinirimies/cleansys/commit/5a19d2b20f9820ad9b9c5c8baca615da4d6883e7))
+
+## [0.11.0](https://github.com/sorinirimies/cleansys/compare/v0.10.1...v0.11.0) — 2026-11-10
 
 ### ✨ Features
 
@@ -357,7 +410,6 @@ All notable changes to this project are documented here. It is generated from
 
 ### 📦 Dependencies
 
-- Bump tui-nuances to 0.1.11 ([`5a19d2b`](https://github.com/sorinirimies/cleansys/commit/5a19d2b20f9820ad9b9c5c8baca615da4d6883e7))
 - Nightly cargo update 2026-11-10 ([`6157a1e`](https://github.com/sorinirimies/cleansys/commit/6157a1e577ca5a1f5fa22d91f73bfb6544cf762e))
 - Nightly cargo update 2026-11-10 ([`67a551a`](https://github.com/sorinirimies/cleansys/commit/67a551a224afe06b2c2336a03acea17dbbb45d5d))
 
@@ -790,9 +842,8 @@ All notable changes to this project are documented here. It is generated from
 ### 📦 Dependencies
 
 - Nightly dependency upgrade 2026-09-19 ([`f7f1aa4`](https://github.com/sorinirimies/cleansys/commit/f7f1aa4642ae953f01df6c1e73822295063217d4))
-- Nightly dependency upgrade 2026-09-17 ([`9c67b95`](https://github.com/sorinirimies/cleansys/commit/9c67b950f197aead781d897d170ff44d23076ca7))
 
-## [0.6.8](https://github.com/sorinirimies/cleansys/compare/v0.6.7...v0.6.8) — 2026-09-16
+## [0.6.8](https://github.com/sorinirimies/cleansys/compare/v0.6.7...v0.6.8) — 2026-09-17
 
 ### 🐛 Bug fixes
 
@@ -807,6 +858,10 @@ All notable changes to this project are documented here. It is generated from
 ### 🧪 Tests
 
 - **tui:** Add render.rs smoke-test suite; cleanup: finish DRY'ing system_cleaners.rs sudo call sites ([`e2a90e3`](https://github.com/sorinirimies/cleansys/commit/e2a90e381614578c8fbf03d4ee6217722fea27b3))
+
+### 📦 Dependencies
+
+- Nightly dependency upgrade 2026-09-17 ([`9c67b95`](https://github.com/sorinirimies/cleansys/commit/9c67b950f197aead781d897d170ff44d23076ca7))
 
 ## [0.6.7](https://github.com/sorinirimies/cleansys/compare/v0.6.6...v0.6.7) — 2026-09-15
 
@@ -882,7 +937,7 @@ All notable changes to this project are documented here. It is generated from
 
 - Update README and CHANGELOG for v0.5.0 ([`cbf220d`](https://github.com/sorinirimies/cleansys/commit/cbf220d0c9aee58b33c08651fbdebef1c634780f))
 
-## [0.5.0](https://github.com/sorinirimies/cleansys/compare/v0.2.6...v0.5.0) — 2026-08-22
+## [0.5.0](https://github.com/sorinirimies/cleansys/compare/v0.3.2...v0.5.0) — 2026-08-22
 
 ### ✨ Features
 
@@ -897,21 +952,25 @@ All notable changes to this project are documented here. It is generated from
 
 - **cleaners:** Real cross-platform cleaning with structured, measured results ([`7925505`](https://github.com/sorinirimies/cleansys/commit/792550541bc176dd457ae0aaa68072c997673018))
 
-### 📚 Documentation
-
-- Update README and CHANGELOG for v0.2.6 ([`035b739`](https://github.com/sorinirimies/cleansys/commit/035b7390a5b93ffe465e5f339b5156f998d96769))
-
 ### 📦 Dependencies
 
 - Update to latest crate versions, drop dead dependencies ([`f016596`](https://github.com/sorinirimies/cleansys/commit/f016596be192aa5e1b4616cfc9666c86bae2b923))
+
+### 🔧 Chores
+
+- Add gitea-nexus-lab remote + matching justfile recipes ([`573fd40`](https://github.com/sorinirimies/cleansys/commit/573fd406e67e6e2ebdc2d71290f207a714a8b7f1))
+
+## [0.3.2](https://github.com/sorinirimies/cleansys/compare/v0.3.1...v0.3.2) — 2025-11-13
 
 ### 🔄 CI and release
 
 - Fix git-cliff installation by adding Rust toolchain setup ([`1c324b1`](https://github.com/sorinirimies/cleansys/commit/1c324b1dbc3596d07ae2d36a446e8a7395ff3f60))
 
-### 🔧 Chores
+## [0.3.1](https://github.com/sorinirimies/cleansys/compare/v0.2.6...v0.3.1) — 2025-11-13
 
-- Add gitea-nexus-lab remote + matching justfile recipes ([`573fd40`](https://github.com/sorinirimies/cleansys/commit/573fd406e67e6e2ebdc2d71290f207a714a8b7f1))
+### 📚 Documentation
+
+- Update README and CHANGELOG for v0.2.6 ([`035b739`](https://github.com/sorinirimies/cleansys/commit/035b7390a5b93ffe465e5f339b5156f998d96769))
 
 ## [0.2.6](https://github.com/sorinirimies/cleansys/compare/v0.2.5...v0.2.6) — 2025-11-02
 
