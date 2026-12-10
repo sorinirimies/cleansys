@@ -4,6 +4,16 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [0.27.0](https://github.com/sorinirimies/cleansys/compare/v0.26.0...v0.27.0) — 2026-12-10
+
+### ✨ Features
+
+- **schedule:** Multiple schedules with list, edit, pause/resume and delete in CLI, TUI, GUI and web ([`c74888f`](https://github.com/sorinirimies/cleansys/commit/c74888f2b44b499823eb3043382de89bedd1ac8d))
+
+### 📚 Documentation
+
+- README, USAGE and schedule demo show hourly and every-N-minutes ([`e7f14d7`](https://github.com/sorinirimies/cleansys/commit/e7f14d73342c6bfaa8ab23295f51198c0b1809d9))
+
 ## [0.26.0](https://github.com/sorinirimies/cleansys/compare/v0.25.4...v0.26.0) — 2026-12-09
 
 ### ✨ Features
