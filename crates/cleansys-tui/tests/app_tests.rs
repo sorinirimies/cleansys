@@ -455,10 +455,7 @@ fn schedule_new_starts_a_draft_with_an_unused_id_and_esc_walks_back_out() {
     press(&mut app, 'n');
     assert!(app.schedule_editing);
     assert!(app.schedule_draft.enabled);
-    assert_eq!(
-        app.schedule_draft.id,
-        cleansys_core::engine::schedule::next_id(&cleansys_core::engine::schedule::list())
-    );
+    assert_eq!(app.schedule_draft.id, "4", "an id no listed schedule uses");
 
     // Esc in the editor goes back to the list (it is not empty) ...
     app.schedule_rows = vec![sched_row("default", true)];

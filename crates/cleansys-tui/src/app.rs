@@ -1338,8 +1338,10 @@ impl App {
 
     /// Re-read the saved schedules and what the OS says about each.
     pub fn schedule_reload(&mut self) {
-        use cleansys_core::engine::schedule as sch;
-        self.schedule_rows = sch::rows();
+        // Tests (persist = false) never read the developer's real schedules or OS jobs.
+        if self.persist {
+            self.schedule_rows = cleansys_core::engine::schedule::rows();
+        }
         self.schedule_selected = self
             .schedule_selected
             .min(self.schedule_rows.len().saturating_sub(1));
@@ -1381,7 +1383,16 @@ impl App {
     /// Start a new schedule (defaults, fresh id).
     pub fn schedule_new(&mut self) {
         self.schedule_confirm_delete = false;
-        self.schedule_draft = cleansys_core::engine::schedule::Schedule::new_draft();
+        use cleansys_core::engine::schedule as sch;
+        let existing: Vec<_> = self
+            .schedule_rows
+            .iter()
+            .map(|r| r.schedule.clone())
+            .collect();
+        self.schedule_draft = sch::Schedule {
+            id: sch::next_id(&existing),
+            ..sch::Schedule::default()
+        };
         self.schedule_installed = None;
         self.schedule_last_run = None;
         self.schedule_field = 0;
