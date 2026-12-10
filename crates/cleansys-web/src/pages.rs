@@ -816,16 +816,62 @@ async fn about_page(cx: &Cx) -> Result<impl View> {
 #[derive(Debug)]
 pub struct ScheduleParams {
     pub msg: Option<String>,
+    /// Id of the schedule to edit.
+    pub edit: Option<String>,
+    /// Present: start a new schedule.
+    pub new: Option<String>,
+    /// Id of the schedule to confirm deleting.
+    pub delete: Option<String>,
+}
+
+/// What the list shows for one schedule (plain strings: the view stays dumb).
+struct ScheduleCard {
+    id: String,
+    title: String,
+    meta: String,
+    class: &'static str,
+    enabled: bool,
+}
+
+fn schedule_cards() -> Vec<ScheduleCard> {
+    schedule::rows()
+        .into_iter()
+        .map(|r| {
+            let last = r.last_run.as_ref().map_or("never run".to_string(), |l| {
+                format!("last run {} — freed {}", l.ago(), fmt(l.bytes_freed))
+            });
+            ScheduleCard {
+                title: format!("[{}] {}", r.schedule.id, r.schedule.describe()),
+                meta: format!(
+                    "{} · {} · {last}",
+                    r.schedule.scope_label(),
+                    r.state.label()
+                ),
+                class: match r.state {
+                    schedule::State::Active(_) => "ok",
+                    schedule::State::Paused => "dim",
+                    schedule::State::Missing => "err",
+                },
+                enabled: r.schedule.enabled,
+                id: r.schedule.id,
+            }
+        })
+        .collect()
 }
 
 #[page("/schedule")]
 async fn schedule_page(cx: &Cx) -> Result<impl View> {
     let params = query_params::<ScheduleParams>(cx)?;
     let theme_idx = theme_for(None);
-    let current = Schedule::load();
-    let installed = schedule::installed().map(|j| j.backend.to_string());
-    let last = LastRun::load();
-    let d = current.clone().unwrap_or_default();
+    let cards = schedule_cards();
+    // The editor: an explicit edit/new request, or straight away while there are no schedules.
+    let editing: Option<Schedule> = if let Some(id) = &params.edit {
+        schedule::get(id)
+    } else if params.new.is_some() || cards.is_empty() {
+        Some(Schedule::new_draft())
+    } else {
+        None
+    };
     let cfg = EngineConfig::load();
     let roots: Vec<String> = cfg
         .effective_roots()
@@ -833,24 +879,58 @@ async fn schedule_page(cx: &Cx) -> Result<impl View> {
         .map(|p| p.display().to_string())
         .collect();
     let linux = cfg!(all(unix, not(target_os = "macos")));
+    let to_delete = params
+        .delete
+        .clone()
+        .filter(|id| cards.iter().any(|c| &c.id == id));
+    let d = editing.clone().unwrap_or_default();
+    let editor_last = editing.as_ref().and_then(|s| LastRun::load_for(&s.id));
+    let editor_state = editing.as_ref().map(|s| schedule::state(s).label());
     Ok(view! {
         document(refresh: 0, theme: theme_idx, title: "Schedule — CleanSys".to_string(),
-            <header class="top"><h1>"⏰ Automatic cleaning"</h1><span class="grow"></span><a class="btn" href="/">"← Back"</a></header>
+            <header class="top"><h1>"⏰ Automatic cleaning"</h1><span class="grow"></span>
+                if editing.is_some() && !cards.is_empty() { <a class="btn" href="/schedule">"← Schedules"</a> }
+                <a class="btn" href="/">"← Back"</a></header>
             if let Some(m) = &params.msg { <div class="banner">(m.clone())</div> }
+            if let Some(id) = &to_delete {
+                <div class="banner">
+                    "Delete schedule [" (id.clone()) "]? "
+                    <form method="post" action="/schedule/remove" style="display:inline">
+                        <input type="hidden" name="id" value=(id.clone())>
+                        <button class="danger" type="submit">"Yes, delete"</button>
+                    </form>
+                    " " <a class="btn" href="/schedule">"Cancel"</a>
+                </div>
+            }
+            if editing.is_none() {
+                <div class="card">
+                    <h2>(cards.len()) " schedule(s)"</h2>
+                    for c in &cards {
+                        <div class="sched">
+                            <p class=(c.class)><strong>(c.title.clone())</strong></p>
+                            <p class="dim">(c.meta.clone())</p>
+                            <div class="actions">
+                                <a class="btn" href=(format!("/schedule?edit={}", crate::util::pct(&c.id)))>"Edit"</a>
+                                <form method="post" action="/schedule/toggle" style="display:inline">
+                                    <input type="hidden" name="id" value=(c.id.clone())>
+                                    <button type="submit">if c.enabled { "Pause" } else { "Resume" }</button>
+                                </form>
+                                <a class="btn" href=(format!("/schedule?delete={}", crate::util::pct(&c.id)))>"Delete"</a>
+                            </div>
+                        </div>
+                    }
+                    <div class="actions"><a class="btn primary" href="/schedule?new=1">"New schedule"</a></div>
+                </div>
+            }
+            if editing.is_some() {
             <div class="card">
-                <h2>"Status"</h2>
-                if let Some(b) = &installed {
-                    <p class="ok">"ACTIVE via " (b.clone()) " — " (d.describe()) " · " (d.scope_label())</p>
-                } else {
-                    <p class="dim">"Not scheduled."</p>
-                }
-                if let Some(l) = &last {
+                <h2>"Schedule [" (d.id.clone()) "]" if !d.enabled { " (paused)" }</h2>
+                if let Some(st) = &editor_state { <p class="dim">"State: " (st.clone())</p> }
+                if let Some(l) = &editor_last {
                     <p class="dim">"Last run: " (l.ago()) " — freed " (fmt(l.bytes_freed)) " (" (l.cleaners_run) " cleaners" if l.scheduled { ", scheduled" } ")"</p>
                 }
-            </div>
-            <div class="card">
-                <h2>"Schedule"</h2>
                 <form class="stack" method="post" action="/schedule/install">
+                    <input type="hidden" name="id" value=(d.id.clone())>
                     <label for="every">"Repeat"</label>
                     <select id="every" name="every">
                         <option value="minutes" selected=(d.frequency == Frequency::Minutes)>"Every N minutes"</option>
@@ -900,14 +980,12 @@ async fn schedule_page(cx: &Cx) -> Result<impl View> {
                         </select>
                     }
                     <div class="actions">
-                        <button class="primary" type="submit">if installed.is_some() { "Update schedule" } else { "Enable schedule" }</button>
+                        <button class="primary" type="submit">"Save schedule"</button>
                     </div>
                 </form>
-                if installed.is_some() {
-                    <form method="post" action="/schedule/remove" style="margin-top:10px"><button class="danger" type="submit">"Remove schedule"</button></form>
-                }
                 <p class="dim">"Unattended runs only touch user-land cleaners, skip apps that are open, and never include caution-risk cleaners unless you picked them."</p>
             </div>
+            }
             <div class="card">
                 <h2>"Project scan roots"</h2>
                 if roots.is_empty() {
@@ -922,6 +1000,7 @@ async fn schedule_page(cx: &Cx) -> Result<impl View> {
 
 #[derive(Deserialize)]
 struct ScheduleForm {
+    id: String,
     every: String,
     hour: u8,
     minute: u8,
@@ -939,7 +1018,10 @@ fn msg_redirect(msg: &str) -> SeeOther {
 #[route(POST "/schedule/install")]
 async fn schedule_install(cx: &Cx, Form(f): Form<ScheduleForm>) -> Result<SeeOther> {
     let st = shared(cx);
-    let mut s = Schedule::load().unwrap_or_default();
+    let mut s = schedule::get(&f.id).unwrap_or_else(|| Schedule {
+        id: f.id.clone(),
+        ..Schedule::default()
+    });
     s.frequency = match f.every.as_str() {
         "minutes" => Frequency::Minutes,
         "hourly" => Frequency::Hourly,
@@ -983,24 +1065,51 @@ async fn schedule_install(cx: &Cx, Form(f): Form<ScheduleForm>) -> Result<SeeOth
         _ => Backend::Auto,
     };
     let desc = s.describe();
-    let result = tokio::task::spawn_blocking(move || schedule::install(&s))
+    let id = s.id.clone();
+    let result = tokio::task::spawn_blocking(move || schedule::upsert(&s))
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r.map_err(|e| format!("{e:#}")));
     Ok(match result {
-        Ok(job) => msg_redirect(&format!("✓ Scheduled: {desc} via {}", job.backend)),
+        Ok(Some(job)) => msg_redirect(&format!("✓ [{id}] {desc} via {}", job.backend)),
+        Ok(None) => msg_redirect(&format!("✓ [{id}] saved (paused).")),
+        Err(e) => msg_redirect(&format!("✗ {e}")),
+    })
+}
+
+#[derive(Deserialize)]
+struct IdForm {
+    id: String,
+}
+
+#[route(POST "/schedule/toggle")]
+async fn schedule_toggle(cx: &Cx, Form(f): Form<IdForm>) -> Result<SeeOther> {
+    let id = f.id;
+    let Some(enabled) = schedule::get(&id).map(|s| s.enabled) else {
+        return Ok(msg_redirect(&format!("✗ no schedule [{id}]")));
+    };
+    let id2 = id.clone();
+    let r = tokio::task::spawn_blocking(move || schedule::set_enabled(&id2, !enabled))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| format!("{e:#}")));
+    Ok(match r {
+        Ok(_) if enabled => msg_redirect(&format!("✓ [{id}] paused.")),
+        Ok(_) => msg_redirect(&format!("✓ [{id}] resumed.")),
         Err(e) => msg_redirect(&format!("✗ {e}")),
     })
 }
 
 #[route(POST "/schedule/remove")]
-async fn schedule_remove(cx: &Cx) -> Result<SeeOther> {
-    let r = tokio::task::spawn_blocking(schedule::remove)
+async fn schedule_remove(cx: &Cx, Form(f): Form<IdForm>) -> Result<SeeOther> {
+    let id = f.id;
+    let id2 = id.clone();
+    let r = tokio::task::spawn_blocking(move || schedule::remove(&id2))
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r.map_err(|e| format!("{e:#}")));
     Ok(match r {
-        Ok(()) => msg_redirect("✓ Schedule removed."),
+        Ok(()) => msg_redirect(&format!("✓ Schedule [{id}] deleted.")),
         Err(e) => msg_redirect(&format!("✗ {e}")),
     })
 }

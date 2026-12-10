@@ -414,6 +414,8 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
         }
         Message::CloseSchedule => {
             state.schedule_open = false;
+            state.schedule_editing = false;
+            state.schedule_confirm_delete = None;
             Task::none()
         }
         Message::ScheduleFrequency(f) => {
@@ -452,8 +454,24 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
             state.schedule_apply();
             Task::none()
         }
-        Message::ScheduleRemove => {
-            state.schedule_remove();
+        Message::ScheduleNew => {
+            state.schedule_new();
+            Task::none()
+        }
+        Message::ScheduleEdit(id) => {
+            state.schedule_edit(&id);
+            Task::none()
+        }
+        Message::ScheduleBack => {
+            state.schedule_back();
+            Task::none()
+        }
+        Message::ScheduleToggle(id) => {
+            state.schedule_toggle(&id);
+            Task::none()
+        }
+        Message::ScheduleDelete(id) => {
+            state.schedule_delete(&id);
             Task::none()
         }
 
@@ -1822,6 +1840,78 @@ mod tests {
         assert_eq!(state.schedule_draft.day_of_month, 28);
         let _ = update(&mut state, Message::CloseSchedule);
         assert!(!state.schedule_open);
+    }
+
+    fn sched_row(id: &str, enabled: bool) -> cleansys_core::engine::schedule::Row {
+        use cleansys_core::engine::schedule::{Row, Schedule, State};
+        Row {
+            schedule: Schedule {
+                id: id.into(),
+                enabled,
+                ..Schedule::default()
+            },
+            state: if enabled {
+                State::Active("cron")
+            } else {
+                State::Paused
+            },
+            last_run: None,
+        }
+    }
+
+    #[test]
+    fn schedule_list_new_edit_and_back() {
+        let mut state = CleanSysGui::new();
+        state.schedule_open = true;
+        state.schedule_rows = vec![sched_row("default", true), sched_row("2", false)];
+
+        let _ = update(&mut state, Message::ScheduleNew);
+        assert!(state.schedule_editing);
+        assert_eq!(state.schedule_draft.id, "3", "an id no other schedule uses");
+        assert!(state.schedule_draft.enabled);
+
+        let _ = update(&mut state, Message::ScheduleEdit("2".into()));
+        assert_eq!(state.schedule_draft.id, "2");
+        assert!(
+            !state.schedule_draft.enabled,
+            "paused stays paused when edited"
+        );
+        assert!(state.schedule_installed.is_none());
+
+        let _ = update(&mut state, Message::ScheduleEdit("default".into()));
+        assert_eq!(state.schedule_installed.as_deref(), Some("cron"));
+
+        // An unknown id changes nothing.
+        let _ = update(&mut state, Message::ScheduleEdit("ghost".into()));
+        assert_eq!(state.schedule_draft.id, "default");
+
+        // Back returns to the list; Close leaves the dialog.
+        let _ = update(&mut state, Message::ScheduleBack);
+        assert!(state.schedule_open && !state.schedule_editing);
+        let _ = update(&mut state, Message::ScheduleEdit("2".into()));
+        let _ = update(&mut state, Message::CloseSchedule);
+        assert!(!state.schedule_open && !state.schedule_editing);
+    }
+
+    #[test]
+    fn schedule_delete_arms_first_and_new_selection_disarms() {
+        let mut state = CleanSysGui::new();
+        state.schedule_open = true;
+        state.schedule_rows = vec![sched_row("default", true), sched_row("2", false)];
+        let _ = update(&mut state, Message::ScheduleDelete("2".into()));
+        assert_eq!(state.schedule_confirm_delete.as_deref(), Some("2"));
+        assert_eq!(
+            state.schedule_rows.len(),
+            2,
+            "the first press deletes nothing"
+        );
+        assert!(state.schedule_message.contains("Confirm"));
+        // Pressing delete for another schedule re-arms for that one instead of deleting.
+        let _ = update(&mut state, Message::ScheduleDelete("default".into()));
+        assert_eq!(state.schedule_confirm_delete.as_deref(), Some("default"));
+        // Editing something disarms.
+        let _ = update(&mut state, Message::ScheduleEdit("2".into()));
+        assert!(state.schedule_confirm_delete.is_none());
     }
 
     #[test]

@@ -7,6 +7,9 @@ use std::time::Instant;
 use crate::components::password_prompt::PasswordPrompt;
 use cleansys_core::{CleanerCategory, CleanerFn, Scope, Status, check_root, format_size};
 
+/// One line of the schedule list: a saved schedule, what it is doing, and its last run.
+pub use cleansys_core::engine::schedule::Row as ScheduleRow;
+
 /// One editable row of the schedule overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduleField {
@@ -225,6 +228,14 @@ pub struct App {
     pub disk_before: Option<cleansys_core::utils::DiskUsage>,
     /// Whether the schedule (automatic cleaning) overlay is open.
     pub schedule_open: bool,
+    /// `true` while editing one schedule; `false` while showing the list of all of them.
+    pub schedule_editing: bool,
+    /// All saved schedules (list view).
+    pub schedule_rows: Vec<ScheduleRow>,
+    /// Highlighted row of the list.
+    pub schedule_selected: usize,
+    /// The next `d` deletes the highlighted schedule (a first `d` arms it).
+    pub schedule_confirm_delete: bool,
     /// The schedule being edited in the overlay.
     pub schedule_draft: cleansys_core::engine::schedule::Schedule,
     /// Index into [`App::schedule_fields`] of the highlighted row.
@@ -321,6 +332,10 @@ impl App {
             schedule_draft: cleansys_core::engine::schedule::Schedule::default(),
             schedule_field: 0,
             schedule_message: String::new(),
+            schedule_editing: false,
+            schedule_rows: Vec::new(),
+            schedule_selected: 0,
+            schedule_confirm_delete: false,
             schedule_installed: None,
             schedule_last_run: None,
         };
@@ -1301,23 +1316,123 @@ impl App {
 
     // ── schedule overlay ───────────────────────────────────────────────
 
-    /// Open the schedule overlay, loading any saved schedule.
+    /// Open the schedule overlay: the list of schedules, or — when there are none yet —
+    /// straight the editor for a new one.
     pub fn open_schedule(&mut self) {
-        use cleansys_core::engine::schedule as sch;
-        self.schedule_draft = sch::Schedule::load().unwrap_or_default();
-        self.schedule_installed = sch::installed().map(|j| j.backend.to_string());
-        self.schedule_last_run = sch::LastRun::load();
-        self.schedule_field = 0;
-        self.schedule_message = if self.schedule_installed.is_some() {
-            "Active. Change values and press Enter to update, d to remove.".into()
-        } else {
-            "Not scheduled yet. Pick values and press Enter to enable.".into()
-        };
+        self.schedule_message.clear();
+        self.schedule_confirm_delete = false;
         self.schedule_open = true;
+        self.schedule_reload();
+        if self.schedule_rows.is_empty() {
+            self.schedule_new();
+        } else {
+            self.schedule_editing = false;
+        }
     }
 
     pub fn close_schedule(&mut self) {
         self.schedule_open = false;
+        self.schedule_editing = false;
+        self.schedule_confirm_delete = false;
+    }
+
+    /// Re-read the saved schedules and what the OS says about each.
+    pub fn schedule_reload(&mut self) {
+        use cleansys_core::engine::schedule as sch;
+        self.schedule_rows = sch::rows();
+        self.schedule_selected = self
+            .schedule_selected
+            .min(self.schedule_rows.len().saturating_sub(1));
+    }
+
+    pub fn schedule_select_next(&mut self) {
+        self.schedule_confirm_delete = false;
+        let n = self.schedule_rows.len();
+        if n > 0 {
+            self.schedule_selected = (self.schedule_selected + 1) % n;
+        }
+    }
+
+    pub fn schedule_select_prev(&mut self) {
+        self.schedule_confirm_delete = false;
+        let n = self.schedule_rows.len();
+        if n > 0 {
+            self.schedule_selected = (self.schedule_selected + n - 1) % n;
+        }
+    }
+
+    /// Edit the highlighted schedule.
+    pub fn schedule_edit_selected(&mut self) {
+        self.schedule_confirm_delete = false;
+        let Some(row) = self.schedule_rows.get(self.schedule_selected) else {
+            return;
+        };
+        self.schedule_draft = row.schedule.clone();
+        self.schedule_installed = match row.state {
+            cleansys_core::engine::schedule::State::Active(b) => Some(b.to_string()),
+            _ => None,
+        };
+        self.schedule_last_run = row.last_run.clone();
+        self.schedule_field = 0;
+        self.schedule_message = "Change values and press Enter to save.".into();
+        self.schedule_editing = true;
+    }
+
+    /// Start a new schedule (defaults, fresh id).
+    pub fn schedule_new(&mut self) {
+        self.schedule_confirm_delete = false;
+        self.schedule_draft = cleansys_core::engine::schedule::Schedule::new_draft();
+        self.schedule_installed = None;
+        self.schedule_last_run = None;
+        self.schedule_field = 0;
+        self.schedule_message = "New schedule. Pick values and press Enter to enable.".into();
+        self.schedule_editing = true;
+    }
+
+    /// Leave the editor: back to the list, or close when there is no list yet.
+    pub fn schedule_back(&mut self) {
+        self.schedule_reload();
+        if self.schedule_rows.is_empty() {
+            self.close_schedule();
+        } else {
+            self.schedule_editing = false;
+        }
+    }
+
+    /// Pause the highlighted schedule, or resume it when paused.
+    pub fn schedule_toggle_pause(&mut self) {
+        self.schedule_confirm_delete = false;
+        let Some(row) = self.schedule_rows.get(self.schedule_selected) else {
+            return;
+        };
+        let (id, now_enabled) = (row.schedule.id.clone(), !row.schedule.enabled);
+        self.schedule_message = match cleansys_core::engine::schedule::set_enabled(&id, now_enabled)
+        {
+            Ok(_) if now_enabled => format!("✓ [{id}] resumed."),
+            Ok(_) => format!("✓ [{id}] paused."),
+            Err(e) => format!("✗ {e:#}"),
+        };
+        self.schedule_reload();
+    }
+
+    /// Delete the highlighted schedule; needs `d` pressed twice in a row.
+    pub fn schedule_delete_selected(&mut self) {
+        let Some(row) = self.schedule_rows.get(self.schedule_selected) else {
+            return;
+        };
+        let id = row.schedule.id.clone();
+        if !self.schedule_confirm_delete {
+            self.schedule_confirm_delete = true;
+            self.schedule_message =
+                format!("Press d again to delete [{id}] (any other key cancels).");
+            return;
+        }
+        self.schedule_confirm_delete = false;
+        self.schedule_message = match cleansys_core::engine::schedule::remove(&id) {
+            Ok(()) => format!("✓ [{id}] deleted."),
+            Err(e) => format!("✗ {e:#}"),
+        };
+        self.schedule_reload();
     }
 
     /// Rows shown for the current draft (day/backend rows are conditional).
@@ -1431,25 +1546,23 @@ impl App {
                 return;
             }
         }
-        match sch::install(&self.schedule_draft) {
+        match sch::upsert(&self.schedule_draft) {
             Ok(job) => {
-                self.schedule_installed = Some(job.backend.to_string());
-                self.schedule_message = format!(
-                    "✓ Scheduled: {} via {}",
-                    self.schedule_draft.describe(),
-                    job.backend
-                );
-            }
-            Err(e) => self.schedule_message = format!("✗ {e:#}"),
-        }
-    }
-
-    /// Remove the OS job and saved schedule.
-    pub fn schedule_remove(&mut self) {
-        match cleansys_core::engine::schedule::remove() {
-            Ok(()) => {
-                self.schedule_installed = None;
-                self.schedule_message = "✓ Schedule removed.".into();
+                let id = self.schedule_draft.id.clone();
+                let msg = match job {
+                    Some(j) => format!(
+                        "✓ [{id}] {} via {}",
+                        self.schedule_draft.describe(),
+                        j.backend
+                    ),
+                    None => format!("✓ [{id}] saved (paused)."),
+                };
+                self.schedule_reload();
+                if let Some(i) = self.schedule_rows.iter().position(|r| r.schedule.id == id) {
+                    self.schedule_selected = i;
+                }
+                self.schedule_editing = false;
+                self.schedule_message = msg;
             }
             Err(e) => self.schedule_message = format!("✗ {e:#}"),
         }
@@ -1882,15 +1995,35 @@ impl App {
 
         // Schedule overlay
         if self.schedule_open {
-            match key.code {
-                KeyCode::Esc | KeyCode::Char('q' | 'S') => self.close_schedule(),
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => self.schedule_next_field(),
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => self.schedule_prev_field(),
-                KeyCode::Left | KeyCode::Char('h') => self.schedule_adjust(-1),
-                KeyCode::Right | KeyCode::Char('l' | ' ') => self.schedule_adjust(1),
-                KeyCode::Enter => self.schedule_apply(),
-                KeyCode::Char('d') | KeyCode::Delete => self.schedule_remove(),
-                _ => {}
+            if self.schedule_editing {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q' | 'S') => self.schedule_back(),
+                    KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+                        self.schedule_next_field();
+                    }
+                    KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
+                        self.schedule_prev_field();
+                    }
+                    KeyCode::Left | KeyCode::Char('h') => self.schedule_adjust(-1),
+                    KeyCode::Right | KeyCode::Char('l' | ' ') => self.schedule_adjust(1),
+                    KeyCode::Enter => self.schedule_apply(),
+                    _ => {}
+                }
+            } else {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q' | 'S') => self.close_schedule(),
+                    KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+                        self.schedule_select_next();
+                    }
+                    KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
+                        self.schedule_select_prev();
+                    }
+                    KeyCode::Enter | KeyCode::Char('e') => self.schedule_edit_selected(),
+                    KeyCode::Char('n') => self.schedule_new(),
+                    KeyCode::Char('p' | ' ') => self.schedule_toggle_pause(),
+                    KeyCode::Char('d') | KeyCode::Delete => self.schedule_delete_selected(),
+                    _ => self.schedule_confirm_delete = false,
+                }
             }
             return Ok(false);
         }

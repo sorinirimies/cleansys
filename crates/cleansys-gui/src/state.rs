@@ -135,6 +135,12 @@ pub struct CleanSysGui {
     pub fullscreen: bool,
     /// Whether the automatic-cleaning (schedule) dialog is visible.
     pub schedule_open: bool,
+    /// `true` while editing one schedule; `false` while showing the list of all of them.
+    pub schedule_editing: bool,
+    /// All saved schedules (list view).
+    pub schedule_rows: Vec<cleansys_core::engine::schedule::Row>,
+    /// Id of the schedule whose delete button was pressed once (asks to confirm).
+    pub schedule_confirm_delete: Option<String>,
     /// Schedule being edited in the dialog.
     pub schedule_draft: cleansys_core::engine::schedule::Schedule,
     /// Backend name when an OS job is installed ("launchd", "cron", ...).
@@ -221,6 +227,9 @@ impl CleanSysGui {
             min_age_days: cleansys_core::engine::EngineConfig::load().min_age_days,
             schedule_open: false,
             schedule_draft: cleansys_core::engine::schedule::Schedule::default(),
+            schedule_editing: false,
+            schedule_rows: Vec::new(),
+            schedule_confirm_delete: None,
             schedule_installed: None,
             schedule_message: String::new(),
             schedule_last_run: None,
@@ -301,22 +310,108 @@ impl CleanSysGui {
         }
     }
 
-    /// Open the schedule dialog, loading the saved schedule and job state
-    /// (skipped under `cfg!(test)` so tests never touch the real config or
-    /// OS scheduler).
+    /// Open the schedule dialog: the list of schedules, or — when there are none yet —
+    /// straight the editor for a new one.
     pub fn open_schedule(&mut self) {
-        use cleansys_core::engine::schedule as sch;
-        if !cfg!(test) {
-            self.schedule_draft = sch::Schedule::load().unwrap_or_default();
-            self.schedule_installed = sch::installed().map(|j| j.backend.to_string());
-            self.schedule_last_run = sch::LastRun::load();
-        }
-        self.schedule_message = if self.schedule_installed.is_some() {
-            "Active — change values and press Update, or Remove to stop.".into()
-        } else {
-            "Not scheduled yet — pick values and press Enable.".into()
-        };
+        self.schedule_message.clear();
+        self.schedule_confirm_delete = None;
         self.schedule_open = true;
+        self.schedule_reload();
+        if self.schedule_rows.is_empty() {
+            self.schedule_new();
+        } else {
+            self.schedule_editing = false;
+        }
+    }
+
+    /// Re-read the saved schedules and what the OS says about each (skipped under
+    /// `cfg!(test)` so tests never touch the real config or OS scheduler).
+    pub fn schedule_reload(&mut self) {
+        if !cfg!(test) {
+            self.schedule_rows = cleansys_core::engine::schedule::rows();
+        }
+    }
+
+    /// Start a new schedule (defaults, fresh id).
+    pub fn schedule_new(&mut self) {
+        use cleansys_core::engine::schedule as sch;
+        self.schedule_confirm_delete = None;
+        self.schedule_draft = sch::Schedule {
+            id: sch::next_id(
+                &self
+                    .schedule_rows
+                    .iter()
+                    .map(|r| r.schedule.clone())
+                    .collect::<Vec<_>>(),
+            ),
+            ..sch::Schedule::default()
+        };
+        self.schedule_installed = None;
+        self.schedule_last_run = None;
+        self.schedule_message = "New schedule — pick values and press Save.".into();
+        self.schedule_editing = true;
+    }
+
+    /// Edit the schedule with `id`.
+    pub fn schedule_edit(&mut self, id: &str) {
+        use cleansys_core::engine::schedule::State;
+        self.schedule_confirm_delete = None;
+        let Some(row) = self.schedule_rows.iter().find(|r| r.schedule.id == id) else {
+            return;
+        };
+        self.schedule_draft = row.schedule.clone();
+        self.schedule_installed = match row.state {
+            State::Active(b) => Some(b.to_string()),
+            _ => None,
+        };
+        self.schedule_last_run = row.last_run.clone();
+        self.schedule_message = "Change values and press Save.".into();
+        self.schedule_editing = true;
+    }
+
+    /// Leave the editor: back to the list, or close when there is no list yet.
+    pub fn schedule_back(&mut self) {
+        self.schedule_reload();
+        if self.schedule_rows.is_empty() {
+            self.schedule_open = false;
+            self.schedule_editing = false;
+        } else {
+            self.schedule_editing = false;
+        }
+    }
+
+    /// Pause the schedule `id`, or resume it when paused.
+    pub fn schedule_toggle(&mut self, id: &str) {
+        self.schedule_confirm_delete = None;
+        let Some(enabled) = self
+            .schedule_rows
+            .iter()
+            .find(|r| r.schedule.id == id)
+            .map(|r| r.schedule.enabled)
+        else {
+            return;
+        };
+        self.schedule_message = match cleansys_core::engine::schedule::set_enabled(id, !enabled) {
+            Ok(_) if !enabled => format!("\u{2713} [{id}] resumed."),
+            Ok(_) => format!("\u{2713} [{id}] paused."),
+            Err(e) => format!("\u{2717} {e:#}"),
+        };
+        self.schedule_reload();
+    }
+
+    /// Delete the schedule `id`; the first press only arms it.
+    pub fn schedule_delete(&mut self, id: &str) {
+        if self.schedule_confirm_delete.as_deref() != Some(id) {
+            self.schedule_confirm_delete = Some(id.to_string());
+            self.schedule_message = format!("Press Confirm to delete [{id}].");
+            return;
+        }
+        self.schedule_confirm_delete = None;
+        self.schedule_message = match cleansys_core::engine::schedule::remove(id) {
+            Ok(()) => format!("\u{2713} [{id}] deleted."),
+            Err(e) => format!("\u{2717} {e:#}"),
+        };
+        self.schedule_reload();
     }
 
     /// Ids of ticked user-land cleaners (for the "Selected" scope).
@@ -340,25 +435,21 @@ impl CleanSysGui {
                 return;
             }
         }
-        match sch::install(&self.schedule_draft) {
+        match sch::upsert(&self.schedule_draft) {
             Ok(job) => {
-                self.schedule_installed = Some(job.backend.to_string());
-                self.schedule_message = format!(
-                    "\u{2713} Scheduled: {} via {}",
-                    self.schedule_draft.describe(),
-                    job.backend
-                );
-            }
-            Err(e) => self.schedule_message = format!("\u{2717} {e:#}"),
-        }
-    }
-
-    /// Remove the OS job and saved schedule.
-    pub fn schedule_remove(&mut self) {
-        match cleansys_core::engine::schedule::remove() {
-            Ok(()) => {
-                self.schedule_installed = None;
-                self.schedule_message = "\u{2713} Schedule removed.".into();
+                let id = self.schedule_draft.id.clone();
+                self.schedule_message = match job {
+                    Some(j) => format!(
+                        "\u{2713} [{id}] {} via {}",
+                        self.schedule_draft.describe(),
+                        j.backend
+                    ),
+                    None => format!("\u{2713} [{id}] saved (paused)."),
+                };
+                let msg = std::mem::take(&mut self.schedule_message);
+                self.schedule_reload();
+                self.schedule_editing = false;
+                self.schedule_message = msg;
             }
             Err(e) => self.schedule_message = format!("\u{2717} {e:#}"),
         }

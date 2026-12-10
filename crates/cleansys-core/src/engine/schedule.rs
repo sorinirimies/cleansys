@@ -1,8 +1,9 @@
 //! Scheduled automatic cleaning.
 //!
-//! A [`Schedule`] (frequency, time, scope) is persisted to
-//! `~/.config/cleansys/schedule.json` and turned into a native OS job that
-//! runs `cleansys auto --scheduled`:
+//! Any number of [`Schedule`]s (frequency, time, scope) are persisted to
+//! `~/.config/cleansys/schedules.json`; each one is turned into its own native OS job
+//! that runs `cleansys auto --scheduled --schedule <id>`. A schedule can be paused
+//! (kept, but its OS job removed):
 //!
 //! | OS | Backend |
 //! |----|---------|
@@ -10,7 +11,7 @@
 //! | macOS | launchd user agent (`~/Library/LaunchAgents`) |
 //! | Windows | Task Scheduler (`schtasks`) |
 //!
-//! The job reads `schedule.json` at run time, so changing the *scope* needs
+//! The job reads `schedules.json` at run time, so changing the *scope* needs
 //! no reinstall — only a changed frequency/time does (the UI does this for
 //! you). Unattended runs only ever touch user-land cleaners and never
 //! `caution`-risk ones unless you explicitly picked them.
@@ -23,6 +24,8 @@ use std::process::Command;
 use std::process::Stdio;
 
 pub const TASK_NAME: &str = "CleanSys";
+/// Id of the first schedule; its OS job keeps the pre-multi-schedule names.
+pub const DEFAULT_ID: &str = "default";
 pub const LAUNCHD_LABEL: &str = "io.github.sorinirimies.cleansys";
 const CRON_BEGIN: &str = "# >>> cleansys (managed) >>>";
 const CRON_END: &str = "# <<< cleansys (managed) <<<";
@@ -63,6 +66,10 @@ pub enum Backend {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Schedule {
+    /// Letters, digits, `-` and `_`; names the OS job. [`DEFAULT_ID`] for the first one.
+    pub id: String,
+    /// `false` = paused: kept in the list, OS job removed.
+    pub enabled: bool,
     pub frequency: Frequency,
     pub hour: u8,
     pub minute: u8,
@@ -81,6 +88,8 @@ pub struct Schedule {
 impl Default for Schedule {
     fn default() -> Self {
         Self {
+            id: DEFAULT_ID.to_string(),
+            enabled: true,
             frequency: Frequency::Weekly,
             hour: 3,
             minute: 30,
@@ -157,6 +166,15 @@ pub fn parse_weekday(s: &str) -> Result<u8> {
 
 impl Schedule {
     pub fn validate(&self) -> Result<()> {
+        if self.id.is_empty()
+            || self.id.len() > 32
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            bail!("schedule id must be 1–32 letters, digits, '-' or '_'");
+        }
         if self.hour > 23 || self.minute > 59 {
             bail!("invalid time {:02}:{:02}", self.hour, self.minute);
         }
@@ -201,24 +219,126 @@ impl Schedule {
         }
     }
 
-    // ── persistence ────────────────────────────────────────────────────
-
-    pub fn path() -> Result<PathBuf> {
-        Ok(crate::settings::settings_dir()?.join("schedule.json"))
-    }
-
-    pub fn load() -> Option<Self> {
-        let s = std::fs::read_to_string(Self::path().ok()?).ok()?;
-        serde_json::from_str(&s).ok()
-    }
-
-    pub fn save(&self) -> Result<()> {
-        let path = Self::path()?;
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
+    /// A fresh schedule with an id not used by any saved one.
+    pub fn new_draft() -> Self {
+        Self {
+            id: next_id(&list()),
+            ..Self::default()
         }
-        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
-        Ok(())
+    }
+
+    /// One-line label for lists: "Weekly on Sunday at 03:30 · Recommended (safe caches only)".
+    pub fn summary(&self) -> String {
+        format!("{} · {}", self.describe(), self.scope_label())
+    }
+}
+
+// ── persistence ────────────────────────────────────────────────────────
+
+/// Read the schedule list from config dir `dir`. Migrates a legacy single-schedule
+/// `schedule.json` (older versions) to id `default`.
+fn read_list(dir: &Path) -> Vec<Schedule> {
+    if let Ok(text) = std::fs::read_to_string(dir.join("schedules.json")) {
+        return serde_json::from_str(&text).unwrap_or_default();
+    }
+    std::fs::read_to_string(dir.join("schedule.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Schedule>(&t).ok())
+        .map(|mut s| {
+            s.id = DEFAULT_ID.to_string();
+            vec![s]
+        })
+        .unwrap_or_default()
+}
+
+/// Write the list to `dir` and drop the legacy file.
+fn write_list(dir: &Path, all: &[Schedule]) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(
+        dir.join("schedules.json"),
+        serde_json::to_string_pretty(all)?,
+    )?;
+    std::fs::remove_file(dir.join("schedule.json")).ok();
+    Ok(())
+}
+
+/// Add `s`, or replace the entry with the same id.
+fn upsert_in(all: &mut Vec<Schedule>, s: &Schedule) {
+    match all.iter_mut().find(|x| x.id == s.id) {
+        Some(slot) => *slot = s.clone(),
+        None => all.push(s.clone()),
+    }
+}
+
+/// All saved schedules, oldest first.
+pub fn list() -> Vec<Schedule> {
+    crate::settings::settings_dir()
+        .map(|d| read_list(&d))
+        .unwrap_or_default()
+}
+
+pub fn get(id: &str) -> Option<Schedule> {
+    list().into_iter().find(|s| s.id == id)
+}
+
+/// Persist the whole list (and drop the legacy file).
+pub fn save_list(all: &[Schedule]) -> Result<()> {
+    write_list(&crate::settings::settings_dir()?, all)
+}
+
+/// `default` while the list is empty, else the smallest unused number.
+pub fn next_id(all: &[Schedule]) -> String {
+    if all.is_empty() {
+        return DEFAULT_ID.to_string();
+    }
+    // len + 1 candidates always contain one that is free (pigeonhole).
+    (2..=all.len() as u32 + 1)
+        .map(|n| n.to_string())
+        .find(|n| all.iter().all(|s| &s.id != n))
+        .unwrap_or_default()
+}
+
+// ── per-schedule OS names ──────────────────────────────────────────────
+
+fn is_default(id: &str) -> bool {
+    id == DEFAULT_ID
+}
+
+/// systemd unit base name (`cleansys` for the default schedule, else `cleansys-<id>`).
+pub fn unit_name(id: &str) -> String {
+    if is_default(id) {
+        "cleansys".into()
+    } else {
+        format!("cleansys-{id}")
+    }
+}
+
+/// Windows Task Scheduler task name.
+pub fn task_name(id: &str) -> String {
+    if is_default(id) {
+        TASK_NAME.into()
+    } else {
+        format!("{TASK_NAME}-{id}")
+    }
+}
+
+/// launchd label.
+pub fn launchd_label(id: &str) -> String {
+    if is_default(id) {
+        LAUNCHD_LABEL.into()
+    } else {
+        format!("{LAUNCHD_LABEL}.{id}")
+    }
+}
+
+fn cron_markers(id: &str) -> (String, String) {
+    if is_default(id) {
+        (CRON_BEGIN.into(), CRON_END.into())
+    } else {
+        (
+            format!("# >>> cleansys:{id} (managed) >>>"),
+            format!("# <<< cleansys:{id} (managed) <<<"),
+        )
     }
 }
 
@@ -236,16 +356,22 @@ pub struct LastRun {
 }
 
 impl LastRun {
-    pub fn path() -> Result<PathBuf> {
-        Ok(crate::settings::settings_dir()?.join("last_run.json"))
+    /// `last_run.json` for the default schedule, else `last_run_<id>.json`.
+    pub fn path_for(id: &str) -> Result<PathBuf> {
+        let name = if is_default(id) {
+            "last_run.json".to_string()
+        } else {
+            format!("last_run_{id}.json")
+        };
+        Ok(crate::settings::settings_dir()?.join(name))
     }
 
-    pub fn load() -> Option<Self> {
-        serde_json::from_str(&std::fs::read_to_string(Self::path().ok()?).ok()?).ok()
+    pub fn load_for(id: &str) -> Option<Self> {
+        serde_json::from_str(&std::fs::read_to_string(Self::path_for(id).ok()?).ok()?).ok()
     }
 
-    pub fn save(&self) -> Result<()> {
-        let path = Self::path()?;
+    pub fn save_for(&self, id: &str) -> Result<()> {
+        let path = Self::path_for(id)?;
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -343,6 +469,8 @@ pub fn launchd_plist(s: &Schedule, exe: &Path, log: &Path) -> String {
     <string>{exe}</string>
     <string>auto</string>
     <string>--scheduled</string>
+    <string>--schedule</string>
+    <string>{id}</string>
   </array>
 {trigger}
   <key>ProcessType</key><string>Background</string>
@@ -353,10 +481,11 @@ pub fn launchd_plist(s: &Schedule, exe: &Path, log: &Path) -> String {
 </dict>
 </plist>
 "#,
-        label = LAUNCHD_LABEL,
+        label = xml_escape(&launchd_label(&s.id)),
         exe = xml_escape(&exe.to_string_lossy()),
         log = xml_escape(&log.to_string_lossy()),
-        trigger = trigger
+        trigger = trigger,
+        id = xml_escape(&s.id)
     )
 }
 
@@ -378,13 +507,16 @@ pub fn systemd_on_calendar(s: &Schedule) -> String {
 /// `(service, timer)` unit file contents.
 pub fn systemd_units(s: &Schedule, exe: &Path) -> (String, String) {
     let service = format!(
-        "[Unit]\nDescription=CleanSys scheduled cleanup\n\n[Service]\nType=oneshot\nExecStart=\"{}\" auto --scheduled\nNice=19\nIOSchedulingClass=idle\n",
-        exe.display()
+        "[Unit]\nDescription=CleanSys scheduled cleanup ({})\n\n[Service]\nType=oneshot\nExecStart=\"{}\" auto --scheduled --schedule {}\nNice=19\nIOSchedulingClass=idle\n",
+        s.describe(),
+        exe.display(),
+        s.id
     );
     let when = if s.frequency == Frequency::Minutes {
-        // Monotonic timer: no catch-up burst, no random delay.
+        // Monotonic timer: no catch-up burst, no random delay. `OnActiveSec` (not
+        // `OnBootSec`, long elapsed by now) makes the first run N minutes after enabling.
         format!(
-            "OnBootSec={n}min\nOnUnitActiveSec={n}min\n",
+            "OnActiveSec={n}min\nOnUnitActiveSec={n}min\n",
             n = s.interval_minutes
         )
     } else {
@@ -420,12 +552,13 @@ pub fn cron_line(s: &Schedule, exe: &Path, log: &Path) -> String {
         s.minute.to_string()
     };
     format!(
-        "{} {} {} * {}  '{}' auto --scheduled >> '{}' 2>&1",
+        "{} {} {} * {}  '{}' auto --scheduled --schedule {} >> '{}' 2>&1",
         minute,
         hour,
         dom,
         dow,
         exe.display(),
+        s.id,
         log.display()
     )
 }
@@ -436,7 +569,7 @@ pub fn schtasks_args(s: &Schedule, exe: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "/Create".into(),
         "/TN".into(),
-        TASK_NAME.into(),
+        task_name(&s.id),
         "/F".into(),
     ];
     match s.frequency {
@@ -477,31 +610,38 @@ pub fn schtasks_args(s: &Schedule, exe: &Path) -> Vec<String> {
             }
         ),
         "/TR".into(),
-        format!("\"{}\" auto --scheduled", exe.display()),
+        format!("\"{}\" auto --scheduled --schedule {}", exe.display(), s.id),
     ]);
     a
 }
 
-/// Insert/replace the managed block in an existing crontab text.
-pub fn cron_with_block(existing: &str, line: &str) -> String {
-    let mut out = strip_cron_block(existing);
+/// Insert/replace schedule `id`'s managed block in an existing crontab text.
+pub fn cron_with_block(existing: &str, id: &str, line: &str) -> String {
+    let (begin, end) = cron_markers(id);
+    let mut out = strip_cron_block(existing, id);
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
-    out.push_str(&format!("{CRON_BEGIN}\n{line}\n{CRON_END}\n"));
+    out.push_str(&format!("{begin}\n{line}\n{end}\n"));
     out
 }
 
-/// Remove the managed block (if any) from a crontab text.
-pub fn strip_cron_block(existing: &str) -> String {
+/// Whether the crontab text holds schedule `id`'s managed block.
+pub fn has_cron_block(existing: &str, id: &str) -> bool {
+    existing.contains(&cron_markers(id).0)
+}
+
+/// Remove schedule `id`'s managed block (if any) from a crontab text.
+pub fn strip_cron_block(existing: &str, id: &str) -> String {
+    let (begin, end) = cron_markers(id);
     let mut out = String::new();
     let mut inside = false;
     for l in existing.lines() {
-        if l.trim() == CRON_BEGIN {
+        if l.trim() == begin {
             inside = true;
             continue;
         }
-        if l.trim() == CRON_END {
+        if l.trim() == end {
             inside = false;
             continue;
         }
@@ -556,10 +696,10 @@ fn systemd_dir() -> Result<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn launchd_plist_path() -> Result<PathBuf> {
+fn launchd_plist_path(id: &str) -> Result<PathBuf> {
     Ok(home()?
         .join("Library/LaunchAgents")
-        .join(format!("{LAUNCHD_LABEL}.plist")))
+        .join(format!("{}.plist", launchd_label(id))))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -596,21 +736,47 @@ fn write_crontab(text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Install (or replace) the OS job for `schedule` and persist it.
-pub fn install(schedule: &Schedule) -> Result<InstalledJob> {
+/// Save `schedule` (add or replace by id) and sync its OS job: installed when enabled,
+/// removed when paused (`Ok(None)`).
+pub fn upsert(schedule: &Schedule) -> Result<Option<InstalledJob>> {
     schedule.validate()?;
+    let mut all = list();
+    upsert_in(&mut all, schedule);
+    save_list(&all)?;
+    if schedule.enabled {
+        install_os_job(schedule).map(Some)
+    } else {
+        remove_os_job(&schedule.id)?;
+        Ok(None)
+    }
+}
+
+/// Save `schedule` as enabled and install its OS job.
+pub fn install(schedule: &Schedule) -> Result<InstalledJob> {
+    let mut s = schedule.clone();
+    s.enabled = true;
+    upsert(&s)?.context("schedule is paused")
+}
+
+/// Pause (`false`) or resume (`true`) a schedule.
+pub fn set_enabled(id: &str, enabled: bool) -> Result<Option<InstalledJob>> {
+    let mut s = get(id).with_context(|| format!("no schedule with id '{id}'"))?;
+    s.enabled = enabled;
+    upsert(&s)
+}
+
+fn install_os_job(schedule: &Schedule) -> Result<InstalledJob> {
     let exe = exe_path()?;
     let log = log_path();
     if let Some(d) = log.parent() {
         std::fs::create_dir_all(d).ok();
     }
     // Remove any previous job (possibly of another backend) first.
-    remove_os_job().ok();
-    schedule.save()?;
+    remove_os_job(&schedule.id).ok();
 
     #[cfg(target_os = "macos")]
     {
-        let plist = launchd_plist_path()?;
+        let plist = launchd_plist_path(&schedule.id)?;
         std::fs::create_dir_all(plist.parent().context("no parent")?)?;
         std::fs::write(&plist, launchd_plist(schedule, &exe, &log))?;
         let uid = String::from_utf8_lossy(&run("id", &["-u"])?.stdout)
@@ -635,12 +801,13 @@ pub fn install(schedule: &Schedule) -> Result<InstalledJob> {
             let dir = systemd_dir()?;
             std::fs::create_dir_all(&dir)?;
             let (svc, timer) = systemd_units(schedule, &exe);
-            std::fs::write(dir.join("cleansys.service"), svc)?;
-            std::fs::write(dir.join("cleansys.timer"), timer)?;
+            let unit = unit_name(&schedule.id);
+            std::fs::write(dir.join(format!("{unit}.service")), svc)?;
+            std::fs::write(dir.join(format!("{unit}.timer")), timer)?;
             run_ok("systemctl", &["--user", "daemon-reload"])?;
             run_ok(
                 "systemctl",
-                &["--user", "enable", "--now", "cleansys.timer"],
+                &["--user", "enable", "--now", &format!("{unit}.timer")],
             )?;
             return Ok(InstalledJob {
                 backend: "systemd timer",
@@ -649,7 +816,11 @@ pub fn install(schedule: &Schedule) -> Result<InstalledJob> {
         if super::paths::find_program("crontab").is_none() {
             bail!("neither a usable systemd user session nor `crontab` was found");
         }
-        let text = cron_with_block(&read_crontab(), &cron_line(schedule, &exe, &log));
+        let text = cron_with_block(
+            &read_crontab(),
+            &schedule.id,
+            &cron_line(schedule, &exe, &log),
+        );
         write_crontab(&text)?;
         return Ok(InstalledJob { backend: "cron" });
     }
@@ -671,15 +842,15 @@ pub fn install(schedule: &Schedule) -> Result<InstalledJob> {
     }
 }
 
-fn remove_os_job() -> Result<()> {
+fn remove_os_job(id: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
-        let plist = launchd_plist_path()?;
+        let plist = launchd_plist_path(id)?;
         if plist.exists() {
             let uid = String::from_utf8_lossy(&run("id", &["-u"])?.stdout)
                 .trim()
                 .to_string();
-            let label = format!("gui/{uid}/{LAUNCHD_LABEL}");
+            let label = format!("gui/{uid}/{}", launchd_label(id));
             if run_ok("launchctl", &["bootout", &label]).is_err() {
                 run("launchctl", &["unload", "-w", &plist.to_string_lossy()]).ok();
             }
@@ -689,64 +860,124 @@ fn remove_os_job() -> Result<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let dir = systemd_dir()?;
-        let timer = dir.join("cleansys.timer");
+        let unit = unit_name(id);
+        let timer = dir.join(format!("{unit}.timer"));
         if timer.exists() {
             run(
                 "systemctl",
-                &["--user", "disable", "--now", "cleansys.timer"],
+                &["--user", "disable", "--now", &format!("{unit}.timer")],
             )
             .ok();
             std::fs::remove_file(&timer).ok();
-            std::fs::remove_file(dir.join("cleansys.service")).ok();
+            std::fs::remove_file(dir.join(format!("{unit}.service"))).ok();
             run("systemctl", &["--user", "daemon-reload"]).ok();
         }
         if super::paths::find_program("crontab").is_some() {
             let cur = read_crontab();
-            if cur.contains(CRON_BEGIN) {
-                write_crontab(&strip_cron_block(&cur))?;
+            if has_cron_block(&cur, id) {
+                write_crontab(&strip_cron_block(&cur, id))?;
             }
         }
     }
     #[cfg(windows)]
     {
-        run("schtasks", &["/Delete", "/TN", TASK_NAME, "/F"]).ok();
+        run("schtasks", &["/Delete", "/TN", &task_name(id), "/F"]).ok();
     }
     Ok(())
 }
 
-/// Remove the OS job and the saved schedule.
-pub fn remove() -> Result<()> {
-    remove_os_job()?;
-    if let Ok(p) = Schedule::path() {
+/// Remove schedule `id`: its OS job, its list entry and its last-run record.
+pub fn remove(id: &str) -> Result<()> {
+    remove_os_job(id)?;
+    let mut all = list();
+    let before = all.len();
+    all.retain(|s| s.id != id);
+    if all.len() != before {
+        save_list(&all)?;
+    }
+    if let Ok(p) = LastRun::path_for(id) {
         std::fs::remove_file(p).ok();
     }
     Ok(())
 }
 
-/// Whether an OS job is currently installed.
-pub fn installed() -> Option<InstalledJob> {
+/// What a schedule is doing right now, for lists and status lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Enabled and its OS job exists (via the given backend).
+    Active(&'static str),
+    /// Paused on purpose.
+    Paused,
+    /// Enabled, but no OS job found — saved but not installed (or removed by hand).
+    Missing,
+}
+
+impl State {
+    pub fn label(self) -> String {
+        match self {
+            Self::Active(b) => format!("active ({b})"),
+            Self::Paused => "paused".into(),
+            Self::Missing => "NOT installed".into(),
+        }
+    }
+}
+
+/// [`State`] of `s`, asking the OS whether its job exists.
+pub fn state(s: &Schedule) -> State {
+    if !s.enabled {
+        return State::Paused;
+    }
+    installed(&s.id).map_or(State::Missing, |j| State::Active(j.backend))
+}
+
+/// One line of a schedule overview: the schedule, what it is doing, its last run.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub schedule: Schedule,
+    pub state: State,
+    pub last_run: Option<LastRun>,
+}
+
+/// Every saved schedule with its live state and last run (what each front-end lists).
+pub fn rows() -> Vec<Row> {
+    list()
+        .into_iter()
+        .map(|s| Row {
+            state: state(&s),
+            last_run: LastRun::load_for(&s.id),
+            schedule: s,
+        })
+        .collect()
+}
+
+/// Whether the OS job of schedule `id` is currently installed.
+pub fn installed(id: &str) -> Option<InstalledJob> {
     #[cfg(target_os = "macos")]
     {
-        return launchd_plist_path()
+        return launchd_plist_path(id)
             .ok()
             .filter(|p| p.exists())
             .map(|_| InstalledJob { backend: "launchd" });
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        if systemd_dir().ok()?.join("cleansys.timer").exists() {
+        if systemd_dir()
+            .ok()?
+            .join(format!("{}.timer", unit_name(id)))
+            .exists()
+        {
             return Some(InstalledJob {
                 backend: "systemd timer",
             });
         }
-        if read_crontab().contains(CRON_BEGIN) {
+        if has_cron_block(&read_crontab(), id) {
             return Some(InstalledJob { backend: "cron" });
         }
         return None;
     }
     #[cfg(windows)]
     {
-        return run("schtasks", &["/Query", "/TN", TASK_NAME])
+        return run("schtasks", &["/Query", "/TN", &task_name(id)])
             .ok()
             .filter(|o| o.status.success())
             .map(|_| InstalledJob {
@@ -823,6 +1054,7 @@ mod tests {
         assert!(!l.contains("StartCalendarInterval"));
         let (_, t) = systemd_units(&m, exe);
         assert!(t.contains("OnUnitActiveSec=10min") && !t.contains("OnCalendar"));
+        assert!(t.contains("OnActiveSec=10min") && !t.contains("OnBootSec"));
         let a = schtasks_args(&m, exe);
         assert!(a.contains(&"MINUTE".to_string()) && a.contains(&"10".to_string()));
         m.interval_minutes = 1;
@@ -869,12 +1101,133 @@ mod tests {
     #[test]
     fn cron_block_is_idempotent_and_preserves_other_lines() {
         let base = "0 1 * * * backup.sh\n";
-        let once = cron_with_block(base, "line1");
-        let twice = cron_with_block(&once, "line2");
+        let once = cron_with_block(base, DEFAULT_ID, "line1");
+        let twice = cron_with_block(&once, DEFAULT_ID, "line2");
         assert!(twice.contains("backup.sh"));
         assert!(twice.contains("line2") && !twice.contains("line1"));
         assert_eq!(twice.matches(CRON_BEGIN).count(), 1);
-        assert_eq!(strip_cron_block(&twice), base);
+        assert_eq!(strip_cron_block(&twice, DEFAULT_ID), base);
+    }
+
+    #[test]
+    fn cron_blocks_of_different_schedules_do_not_touch_each_other() {
+        let a = cron_with_block("", DEFAULT_ID, "lineA");
+        let ab = cron_with_block(&a, "2", "lineB");
+        assert!(has_cron_block(&ab, DEFAULT_ID) && has_cron_block(&ab, "2"));
+        assert!(!has_cron_block(&ab, "3"));
+        let only_a = strip_cron_block(&ab, "2");
+        assert!(only_a.contains("lineA") && !only_a.contains("lineB"));
+        let only_b = strip_cron_block(&ab, DEFAULT_ID);
+        assert!(only_b.contains("lineB") && !only_b.contains("lineA"));
+        // Replacing B keeps A.
+        let b2 = cron_with_block(&ab, "2", "lineB2");
+        assert!(b2.contains("lineA") && b2.contains("lineB2") && !b2.contains("lineB\n"));
+    }
+
+    #[test]
+    fn os_names_are_per_schedule_and_default_keeps_the_legacy_ones() {
+        assert_eq!(unit_name(DEFAULT_ID), "cleansys");
+        assert_eq!(unit_name("2"), "cleansys-2");
+        assert_eq!(task_name(DEFAULT_ID), TASK_NAME);
+        assert_eq!(task_name("2"), "CleanSys-2");
+        assert_eq!(launchd_label(DEFAULT_ID), LAUNCHD_LABEL);
+        assert_eq!(launchd_label("2"), format!("{LAUNCHD_LABEL}.2"));
+        let mut s = sched(Frequency::Daily);
+        s.id = "2".into();
+        let exe = Path::new("/bin/cleansys");
+        assert!(cron_line(&s, exe, Path::new("/l")).contains("--schedule 2"));
+        assert!(launchd_plist(&s, exe, Path::new("/l")).contains(&format!("{LAUNCHD_LABEL}.2")));
+        assert!(schtasks_args(&s, exe).contains(&"CleanSys-2".to_string()));
+        assert!(systemd_units(&s, exe).0.contains("--schedule 2"));
+    }
+
+    #[test]
+    fn ids_are_validated_and_allocated() {
+        for bad in ["", "a b", "x;rm", "../x", &"a".repeat(33)] {
+            let s = Schedule {
+                id: bad.into(),
+                ..Schedule::default()
+            };
+            assert!(s.validate().is_err(), "{bad:?}");
+        }
+        assert!(
+            Schedule {
+                id: "night-2_b".into(),
+                ..Schedule::default()
+            }
+            .validate()
+            .is_ok()
+        );
+        assert_eq!(next_id(&[]), DEFAULT_ID);
+        let d = Schedule::default();
+        assert_eq!(next_id(std::slice::from_ref(&d)), "2");
+        let two = Schedule {
+            id: "2".into(),
+            ..Schedule::default()
+        };
+        let four = Schedule {
+            id: "4".into(),
+            ..Schedule::default()
+        };
+        assert_eq!(next_id(&[d.clone(), four.clone()]), "2");
+        assert_eq!(next_id(&[d, two, four]), "3");
+    }
+
+    #[test]
+    fn list_round_trips_replaces_by_id_and_keeps_paused() {
+        let t = tempfile::tempdir().unwrap();
+        assert!(read_list(t.path()).is_empty());
+        let mut all = Vec::new();
+        let a = Schedule::default();
+        let b = Schedule {
+            id: "2".into(),
+            enabled: false,
+            frequency: Frequency::Hourly,
+            ..Schedule::default()
+        };
+        upsert_in(&mut all, &a);
+        upsert_in(&mut all, &b);
+        write_list(t.path(), &all).unwrap();
+        let back = read_list(t.path());
+        assert_eq!(back, all);
+        assert!(!back[1].enabled);
+        // Same id replaces, does not duplicate.
+        let mut b2 = b.clone();
+        b2.enabled = true;
+        upsert_in(&mut all, &b2);
+        assert_eq!(all.len(), 2);
+        assert!(all[1].enabled);
+    }
+
+    #[test]
+    fn legacy_single_schedule_file_migrates_to_default() {
+        let t = tempfile::tempdir().unwrap();
+        let legacy = Schedule {
+            frequency: Frequency::Daily,
+            ..Schedule::default()
+        };
+        // Older files have no id/enabled fields.
+        let mut v = serde_json::to_value(&legacy).unwrap();
+        v.as_object_mut().unwrap().remove("id");
+        v.as_object_mut().unwrap().remove("enabled");
+        std::fs::write(t.path().join("schedule.json"), v.to_string()).unwrap();
+        let got = read_list(t.path());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, DEFAULT_ID);
+        assert!(got[0].enabled);
+        assert_eq!(got[0].frequency, Frequency::Daily);
+        // Saving replaces the legacy file.
+        write_list(t.path(), &got).unwrap();
+        assert!(!t.path().join("schedule.json").exists());
+        assert_eq!(read_list(t.path()), got);
+    }
+
+    #[test]
+    fn last_run_files_are_per_schedule() {
+        let d = LastRun::path_for(DEFAULT_ID).unwrap();
+        let n = LastRun::path_for("2").unwrap();
+        assert_eq!(d.file_name().unwrap(), "last_run.json");
+        assert_eq!(n.file_name().unwrap(), "last_run_2.json");
     }
 
     #[test]

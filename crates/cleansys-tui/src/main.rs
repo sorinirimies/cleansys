@@ -103,6 +103,9 @@ enum Commands {
         /// Used by the OS scheduler: follow the saved schedule, never prompt
         #[arg(long, hide = true)]
         scheduled: bool,
+        /// Used by the OS scheduler: which schedule this run belongs to
+        #[arg(long, hide = true, value_name = "ID")]
+        schedule: Option<String>,
     },
     /// Automatic cleaning on a schedule (systemd/cron, launchd, Task Scheduler)
     Schedule {
@@ -139,10 +142,16 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum ScheduleCmd {
-    /// Show the current schedule and last run
+    /// List every schedule with its state and last run (the default)
     Show,
-    /// Create or update the schedule (unspecified options keep their saved/default value)
+    /// Create or update a schedule (unspecified options keep their saved/default value)
     Install {
+        /// Edit/create this schedule (default: the first one, or a new `default`)
+        #[arg(long, value_name = "ID", conflicts_with = "new")]
+        schedule: Option<String>,
+        /// Add another schedule instead of changing the existing one
+        #[arg(long)]
+        new: bool,
         /// minutes | hourly | daily | weekly | monthly
         #[arg(long, value_parser = ["minutes", "hourly", "daily", "weekly", "monthly"])]
         every: Option<String>,
@@ -165,10 +174,17 @@ enum ScheduleCmd {
         #[arg(long, value_parser = ["auto", "systemd", "cron"])]
         backend: Option<String>,
     },
-    /// Remove the schedule
-    Remove,
-    /// Run the scheduled job right now
-    RunNow,
+    /// Delete a schedule and its OS job
+    Remove {
+        /// Schedule id (not needed when there is only one)
+        id: Option<String>,
+    },
+    /// Keep a schedule but stop it from running
+    Pause { id: Option<String> },
+    /// Start a paused schedule again
+    Resume { id: Option<String> },
+    /// Run a schedule right now
+    RunNow { id: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -364,38 +380,60 @@ fn run_tui() -> Result<()> {
     result
 }
 
+/// The schedule a command means: the given id, or the only one that exists.
+fn resolve_schedule_id(id: Option<String>) -> Result<String> {
+    let all = cleansys_core::engine::schedule::list();
+    match id {
+        Some(id) if all.iter().any(|s| s.id == id) => Ok(id),
+        Some(id) => anyhow::bail!("no schedule with id '{id}' (see `cleansys schedule show`)"),
+        None if all.len() == 1 => Ok(all[0].id.clone()),
+        None if all.is_empty() => anyhow::bail!("no schedule yet"),
+        None => anyhow::bail!(
+            "several schedules ({}): give an id",
+            all.iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
 fn run_schedule_cmd(action: ScheduleCmd) -> Result<()> {
     use cleansys_core::engine::schedule::{
         self as sch, Backend, Frequency, LastRun, Schedule, Scope,
     };
     match action {
         ScheduleCmd::Show => {
-            print_header("SCHEDULE");
-            if let (Some(s), job) = (Schedule::load(), sch::installed()) {
-                println!("  When:     {}", s.describe());
-                println!("  Cleans:   {}", s.scope_label());
-                match job {
-                    Some(j) => println!("  Active:   yes ({})", j.backend),
-                    None => println!(
-                        "  Active:   NO — saved but not installed; run `cleansys schedule install`"
-                    ),
-                }
-                println!("  Log:      {}", sch::log_path().display());
-            } else {
+            print_header("SCHEDULES");
+            let all = sch::list();
+            if all.is_empty() {
                 println!("No schedule yet. Create one, e.g.:");
                 println!("  cleansys schedule install --every weekly --day sun --at 03:30");
             }
-            if let Some(l) = LastRun::load() {
+            for s in &all {
+                println!("  [{}] {}", s.id, s.describe());
+                println!("      Cleans:   {}", s.scope_label());
+                println!("      State:    {}", sch::state(s).label());
+                if let Some(l) = LastRun::load_for(&s.id) {
+                    println!(
+                        "      Last run: {} — freed {} ({} cleaners{})",
+                        l.ago(),
+                        cleansys_core::format_size(l.bytes_freed),
+                        l.cleaners_run,
+                        if l.scheduled { ", scheduled" } else { "" }
+                    );
+                }
+            }
+            if !all.is_empty() {
+                println!("  Log: {}", sch::log_path().display());
                 println!(
-                    "  Last run: {} — freed {} ({} cleaners{})",
-                    l.ago(),
-                    cleansys_core::format_size(l.bytes_freed),
-                    l.cleaners_run,
-                    if l.scheduled { ", scheduled" } else { "" }
+                    "  Change: schedule install --schedule ID · pause ID · resume ID · remove ID"
                 );
             }
         }
         ScheduleCmd::Install {
+            schedule,
+            new,
             every,
             at,
             interval,
@@ -404,7 +442,22 @@ fn run_schedule_cmd(action: ScheduleCmd) -> Result<()> {
             ids,
             backend,
         } => {
-            let mut s = Schedule::load().unwrap_or_default();
+            let all = sch::list();
+            let mut s = if new {
+                Schedule::new_draft()
+            } else {
+                match &schedule {
+                    Some(id) => all
+                        .iter()
+                        .find(|s| &s.id == id)
+                        .cloned()
+                        .unwrap_or_else(|| Schedule {
+                            id: id.clone(),
+                            ..Schedule::default()
+                        }),
+                    None => all.first().cloned().unwrap_or_default(),
+                }
+            };
             if let Some(e) = every {
                 s.frequency = match e.as_str() {
                     "minutes" => Frequency::Minutes,
@@ -447,19 +500,38 @@ fn run_schedule_cmd(action: ScheduleCmd) -> Result<()> {
             }
             let job = sch::install(&s)?;
             cleansys_core::utils::print_success(&format!(
-                "Scheduled: {} — {} (via {})",
+                "Scheduled [{}]: {} — {} (via {})",
+                s.id,
                 s.describe(),
                 s.scope_label(),
                 job.backend
             ));
-            println!("  Test it now with: cleansys schedule run-now");
+            println!("  Test it now with: cleansys schedule run-now {}", s.id);
         }
-        ScheduleCmd::Remove => {
-            sch::remove()?;
-            cleansys_core::utils::print_success("Schedule removed.");
+        ScheduleCmd::Remove { id } => {
+            let id = resolve_schedule_id(id)?;
+            sch::remove(&id)?;
+            cleansys_core::utils::print_success(&format!("Schedule {id} removed."));
         }
-        ScheduleCmd::RunNow => {
-            cleansys_core::engine::headless::run_scheduled()?;
+        ScheduleCmd::Pause { id } => {
+            let id = resolve_schedule_id(id)?;
+            sch::set_enabled(&id, false)?;
+            cleansys_core::utils::print_success(&format!(
+                "Schedule {id} paused (resume with `schedule resume {id}`)."
+            ));
+        }
+        ScheduleCmd::Resume { id } => {
+            let id = resolve_schedule_id(id)?;
+            let job = sch::set_enabled(&id, true)?;
+            cleansys_core::utils::print_success(&format!(
+                "Schedule {id} resumed{}.",
+                job.map(|j| format!(" (via {})", j.backend))
+                    .unwrap_or_default()
+            ));
+        }
+        ScheduleCmd::RunNow { id } => {
+            let id = resolve_schedule_id(id)?;
+            cleansys_core::engine::headless::run_scheduled(Some(&id))?;
         }
     }
     Ok(())
@@ -797,9 +869,10 @@ fn main() -> Result<()> {
             json,
             rescan,
             scheduled,
+            schedule,
         }) => {
             if scheduled {
-                cleansys_core::engine::headless::run_scheduled()?;
+                cleansys_core::engine::headless::run_scheduled(schedule.as_deref())?;
             } else {
                 if !json {
                     print_header("AUTO CLEAN");

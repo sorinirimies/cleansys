@@ -269,6 +269,139 @@ fn schedule_show_works_without_a_schedule() {
     cli(t.path()).args(["schedule", "show"]).assert().success();
 }
 
+/// A `schedules.json` of paused schedules (so no test ever installs a real OS job).
+#[cfg(target_os = "linux")]
+fn seed_schedules(root: &Path, ids: &[&str]) {
+    let list: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|id| {
+            serde_json::json!({ "id": id, "enabled": false, "frequency": "hourly", "minute": 15 })
+        })
+        .collect();
+    let dir = root.join("config/cleansys");
+    std::fs::create_dir_all(&dir).expect("create the config dir");
+    std::fs::write(
+        dir.join("schedules.json"),
+        serde_json::to_string(&list).expect("serialize the schedules"),
+    )
+    .expect("write schedules.json");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn schedule_show_lists_every_schedule_with_its_state() {
+    let t = tempfile::tempdir().unwrap();
+    seed_schedules(t.path(), &["default", "2"]);
+    cli(t.path())
+        .args(["schedule", "show"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[default] Hourly at :15"))
+        .stdout(predicate::str::contains("[2] Hourly at :15"))
+        .stdout(predicate::str::contains("paused"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn schedule_pause_remove_and_run_now_need_an_id_once_there_are_several() {
+    let t = tempfile::tempdir().unwrap();
+    seed_schedules(t.path(), &["default", "2"]);
+    for sub in ["pause", "resume", "remove", "run-now"] {
+        cli(t.path())
+            .args(["schedule", sub])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("several schedules"));
+        cli(t.path())
+            .args(["schedule", sub, "nope"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("no schedule with id 'nope'"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn schedule_remove_deletes_only_the_named_schedule() {
+    let t = tempfile::tempdir().unwrap();
+    seed_schedules(t.path(), &["default", "2"]);
+    cli(t.path())
+        .args(["schedule", "remove", "2"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Schedule 2 removed"));
+    let out = cli(t.path()).args(["schedule", "show"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("[default]") && !text.contains("[2]"),
+        "{text}"
+    );
+    // The only one left needs no id.
+    cli(t.path())
+        .args(["schedule", "remove"])
+        .assert()
+        .success();
+    cli(t.path())
+        .args(["schedule", "show"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No schedule yet"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_paused_schedule_does_nothing_when_its_job_fires_and_unknown_ones_fail() {
+    let t = tempfile::tempdir().unwrap();
+    seed_schedules(t.path(), &["default", "2"]);
+    for args in [
+        vec!["auto", "--scheduled", "--schedule", "2"],
+        vec!["auto", "--scheduled"],
+        vec!["schedule", "run-now", "2"],
+    ] {
+        cli(t.path())
+            .args(args)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("paused — nothing to do"));
+    }
+    cli(t.path())
+        .args(["auto", "--scheduled", "--schedule", "ghost"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no such schedule"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_old_single_schedule_file_still_shows_up_as_the_default() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("config/cleansys");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("schedule.json"),
+        r#"{"frequency":"daily","hour":2,"minute":0,"scope":"recommended"}"#,
+    )
+    .unwrap();
+    cli(t.path())
+        .args(["schedule", "show"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[default] Daily at 02:00"));
+}
+
+#[test]
+fn schedule_install_rejects_bad_ids_before_touching_the_os() {
+    let t = tempfile::tempdir().unwrap();
+    cli(t.path())
+        .args(["schedule", "install", "--schedule", "a b"])
+        .assert()
+        .failure();
+    cli(t.path())
+        .args(["schedule", "install", "--schedule", "x", "--new"])
+        .assert()
+        .failure(); // conflicting flags
+}
+
 #[test]
 fn schedule_install_rejects_bad_interval_and_frequency_before_touching_the_os() {
     let t = tempfile::tempdir().unwrap();

@@ -144,6 +144,14 @@ pub enum Message {
     ScheduleBackend(cleansys_core::engine::schedule::Backend),
     /// Install / update the OS job from the dialog's values.
     ScheduleApply,
-    /// Remove the OS job and saved schedule.
-    ScheduleRemove,
+    /// Start a new schedule in the editor.
+    ScheduleNew,
+    /// Edit the schedule with this id.
+    ScheduleEdit(String),
+    /// Leave the editor, back to the list.
+    ScheduleBack,
+    /// Pause the schedule with this id, or resume it when paused.
+    ScheduleToggle(String),
+    /// Delete the schedule with this id (asks for a second press).
+    ScheduleDelete(String),
 }

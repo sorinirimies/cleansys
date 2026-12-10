@@ -779,13 +779,49 @@ fn renders_every_view_at_every_size_without_panic() {
         ("help", |a| a.show_help = true),
         ("options", |a| a.options_open = true),
         ("info", |a| a.info_open = true),
-        ("schedule", |a| a.schedule_open = true),
+        ("schedule-empty-list", |a| a.schedule_open = true),
+        ("schedule-list", |a| {
+            use cleansys_core::engine::schedule::{LastRun, Row, Schedule, State};
+            a.schedule_open = true;
+            a.schedule_rows = vec![
+                Row {
+                    schedule: Schedule::default(),
+                    state: State::Active("systemd timer"),
+                    last_run: Some(LastRun::default()),
+                },
+                Row {
+                    schedule: Schedule {
+                        id: "2".into(),
+                        enabled: false,
+                        ..Schedule::default()
+                    },
+                    state: State::Paused,
+                    last_run: None,
+                },
+                Row {
+                    schedule: Schedule {
+                        id: "3".into(),
+                        ..Schedule::default()
+                    },
+                    state: State::Missing,
+                    last_run: None,
+                },
+            ];
+            a.schedule_selected = 1;
+            a.schedule_message = "Press d again to delete [2].".into();
+        }),
+        ("schedule", |a| {
+            a.schedule_open = true;
+            a.schedule_editing = true;
+        }),
         ("schedule-minutes", |a| {
             a.schedule_open = true;
+            a.schedule_editing = true;
             a.schedule_draft.frequency = cleansys_core::engine::schedule::Frequency::Minutes;
         }),
         ("schedule-hourly", |a| {
             a.schedule_open = true;
+            a.schedule_editing = true;
             a.schedule_draft.frequency = cleansys_core::engine::schedule::Frequency::Hourly;
         }),
         ("themes", |a| a.theme_picker_open = true),

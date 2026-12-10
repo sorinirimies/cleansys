@@ -380,7 +380,7 @@ async fn confirm_preview_run_and_progress_clean_the_sandbox_project() {
 #[tokio::test]
 async fn schedule_page_renders_the_form() {
     let addr = start().await;
-    let r = get(addr, "/schedule").await;
+    let r = get(addr, "/schedule?new=1").await;
     assert_eq!(r.status, 200);
     assert!(r.body.contains("Automatic cleaning"));
     assert!(r.body.contains("name=\"every\"") && r.body.contains("Recommended"));
@@ -388,6 +388,63 @@ async fn schedule_page_renders_the_form() {
         assert!(r.body.contains(&format!("value=\"{v}\"")), "missing {v}");
     }
     assert!(r.body.contains("name=\"interval\""));
+}
+
+/// Paused schedules only, so no test installs a real OS job.
+fn seed_paused(ids: &[&str]) {
+    let all: Vec<_> = ids
+        .iter()
+        .map(|id| cleansys_core::engine::schedule::Schedule {
+            id: (*id).into(),
+            enabled: false,
+            ..Default::default()
+        })
+        .collect();
+    cleansys_core::engine::schedule::save_list(&all).expect("seed the schedules");
+}
+
+#[tokio::test]
+async fn schedule_page_lists_every_schedule_and_edits_or_deletes_one() {
+    let addr = start().await;
+    seed_paused(&["web-a", "web-b"]);
+
+    let list = get(addr, "/schedule").await;
+    assert_eq!(list.status, 200);
+    assert!(list.body.contains("[web-a]") && list.body.contains("[web-b]"));
+    assert!(list.body.contains("paused"), "state is shown");
+    assert!(
+        list.body.contains("Resume"),
+        "a paused schedule offers Resume"
+    );
+    assert!(
+        list.body.contains("/schedule?edit=web-a") && list.body.contains("/schedule?delete=web-b")
+    );
+    assert!(list.body.contains("/schedule?new=1"));
+    assert!(
+        !list.body.contains("name=\"every\""),
+        "the list is not the editor"
+    );
+
+    // Editing shows the form for that schedule, with its id carried along.
+    let edit = get(addr, "/schedule?edit=web-b").await;
+    assert!(edit.body.contains("name=\"every\""));
+    assert!(edit.body.contains("value=\"web-b\""));
+    assert!(edit.body.contains("(paused)"));
+
+    // Deleting asks first, then removes just that one.
+    let ask = get(addr, "/schedule?delete=web-a").await;
+    assert!(ask.body.contains("Delete schedule [web-a]?"));
+    assert!(ask.body.contains("action=\"/schedule/remove\""));
+    let gone = post(addr, "/schedule/remove", "id=web-a").await;
+    assert!(gone.status == 303 || gone.status == 302, "{}", gone.status);
+    let after = get(addr, "/schedule").await;
+    assert!(!after.body.contains("[web-a]") && after.body.contains("[web-b]"));
+
+    // A confirm for an id that does not exist is ignored; an unknown edit id shows the list.
+    let ghost = get(addr, "/schedule?delete=ghost").await;
+    assert!(!ghost.body.contains("Delete schedule [ghost]?"));
+
+    cleansys_core::engine::schedule::save_list(&[]).unwrap();
 }
 
 #[tokio::test]

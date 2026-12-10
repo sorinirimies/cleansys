@@ -1571,6 +1571,112 @@ fn choice<T: Clone + PartialEq + Eq>(value: T, label: impl Into<String>) -> Choi
 
 /// Dialog for configuring automatic (scheduled) cleaning.
 fn schedule_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Message> {
+    if state.schedule_editing {
+        schedule_editor(state, c)
+    } else {
+        schedule_list(state, c)
+    }
+}
+
+/// The list of schedules: each with Edit, Pause/Resume and Delete.
+fn schedule_list<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Message> {
+    use cleansys_core::engine::schedule::State;
+    let c = *c;
+    let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    for r in &state.schedule_rows {
+        let s = &r.schedule;
+        let (dot, col) = match r.state {
+            State::Active(_) => ("\u{25CF}", c.green),
+            State::Paused => ("\u{23F8}", c.muted),
+            State::Missing => ("!", c.accent),
+        };
+        let last = r.last_run.as_ref().map_or("never run".to_string(), |l| {
+            format!(
+                "last run {} \u{2014} freed {}",
+                l.ago(),
+                format_size(l.bytes_freed)
+            )
+        });
+        let armed = state.schedule_confirm_delete.as_deref() == Some(s.id.as_str());
+        rows.push(
+            container(
+                row![
+                    text(dot).size(16).color(col),
+                    column![
+                        text(format!("[{}] {}", s.id, s.describe()))
+                            .size(14)
+                            .color(c.text_primary),
+                        text(format!(
+                            "{} \u{00B7} {} \u{00B7} {last}",
+                            s.scope_label(),
+                            r.state.label()
+                        ))
+                        .size(11)
+                        .color(c.muted),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    button(text("Edit"))
+                        .padding([6, 12])
+                        .style(action_button_style(c))
+                        .on_press(Message::ScheduleEdit(s.id.clone())),
+                    button(text(if s.enabled { "Pause" } else { "Resume" }))
+                        .padding([6, 12])
+                        .style(action_button_style(c))
+                        .on_press(Message::ScheduleToggle(s.id.clone())),
+                    button(text(if armed { "Confirm delete" } else { "Delete" }))
+                        .padding([6, 12])
+                        .style(action_button_style(c))
+                        .on_press(Message::ScheduleDelete(s.id.clone())),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding(10)
+            .style(surface_style(c))
+            .into(),
+        );
+    }
+    if rows.is_empty() {
+        rows.push(text("No schedules yet.").size(13).color(c.muted).into());
+    }
+    let buttons = row![
+        button(text("New schedule"))
+            .padding([8, 16])
+            .style(clean_button_style(c))
+            .on_press(Message::ScheduleNew),
+        Space::new().width(Length::Fill),
+        button(text("Close"))
+            .padding([8, 16])
+            .style(action_button_style(c))
+            .on_press(Message::CloseSchedule),
+    ]
+    .spacing(10);
+    let content = column![
+        text(format!(
+            "\u{23F0} Automatic cleaning \u{2014} {} schedule(s)",
+            state.schedule_rows.len()
+        ))
+        .size(22)
+        .color(c.text_primary),
+        rule::horizontal(1),
+        scrollable(column(rows).spacing(8)).height(Length::Fill),
+        text(state.schedule_message.clone())
+            .size(12)
+            .color(c.accent),
+        buttons,
+    ]
+    .spacing(12)
+    .padding(28)
+    .width(Length::Fill);
+    modal_backdrop(
+        container(content).padding(8).style(surface_style(c)).into(),
+        c,
+    )
+}
+
+/// The editor for one schedule.
+fn schedule_editor<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Message> {
     use cleansys_core::engine::schedule::{Backend, Frequency, Scope, WEEKDAYS};
 
     let c = *c;
@@ -1796,35 +1902,27 @@ fn schedule_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, M
         None => Space::new().height(Length::Fixed(0.0)).into(),
     };
 
-    let enable_label = if state.schedule_installed.is_some() {
-        "Update"
-    } else {
-        "Enable"
-    };
     let buttons = row![
-        button(text(enable_label))
+        button(text("Save"))
             .padding([8, 16])
             .style(clean_button_style(c))
             .on_press(Message::ScheduleApply),
-        button(text("Remove"))
-            .padding([8, 16])
-            .style(action_button_style(c))
-            .on_press_maybe(
-                state
-                    .schedule_installed
-                    .is_some()
-                    .then_some(Message::ScheduleRemove)
-            ),
         Space::new().width(Length::Fill),
-        button(text("Close"))
+        button(text("Back"))
             .padding([8, 16])
             .style(action_button_style(c))
-            .on_press(Message::CloseSchedule),
+            .on_press(Message::ScheduleBack),
     ]
     .spacing(10);
 
     let content = column![
-        text("\u{23F0} Automatic cleaning").size(22).color(c.text_primary),
+        text(format!(
+            "\u{23F0} Schedule [{}]{}",
+            d.id,
+            if d.enabled { "" } else { " (paused)" }
+        ))
+        .size(22)
+        .color(c.text_primary),
         status_line,
         last_run,
         rule::horizontal(1),
@@ -2603,6 +2701,30 @@ mod tests {
     }
 
     #[test]
+    fn view_does_not_panic_for_the_schedule_list() {
+        use cleansys_core::engine::schedule::{LastRun, Row, Schedule, State};
+        let mut state = CleanSysGui::new();
+        state.schedule_open = true;
+        let _ = view(&state); // empty list
+        for (i, st) in [State::Active("cron"), State::Paused, State::Missing]
+            .into_iter()
+            .enumerate()
+        {
+            state.schedule_rows.push(Row {
+                schedule: Schedule {
+                    id: i.to_string(),
+                    enabled: st != State::Paused,
+                    ..Schedule::default()
+                },
+                state: st,
+                last_run: (i == 0).then(LastRun::default),
+            });
+        }
+        state.schedule_confirm_delete = Some("1".into());
+        let _ = view(&state);
+    }
+
+    #[test]
     fn view_does_not_panic_for_schedule_dialog_in_every_frequency() {
         use cleansys_core::engine::schedule::Frequency;
         for f in [
@@ -2614,6 +2736,7 @@ mod tests {
         ] {
             let mut state = CleanSysGui::new();
             state.schedule_open = true;
+            state.schedule_editing = true;
             state.schedule_draft.frequency = f;
             state.schedule_draft.minute = 7; // not a 5-minute step
             let _ = view(&state);

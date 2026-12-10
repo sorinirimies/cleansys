@@ -2023,8 +2023,95 @@ fn render_confirm_run(f: &mut Frame, app: &App, area: Rect) {
 
 /// Overlay shown for a preview (dry-run): lists what *would* be cleaned and
 /// its real measured size, without anything having been deleted.
-/// Overlay for configuring automatic (scheduled) cleaning.
+/// Overlay for automatic (scheduled) cleaning: the list of schedules, or the editor of one.
 fn render_schedule(f: &mut Frame, app: &App, area: Rect) {
+    if app.schedule_editing {
+        render_schedule_editor(f, app, area);
+    } else {
+        render_schedule_list(f, app, area);
+    }
+}
+
+/// One line per schedule: id, when, what it cleans, state, last run.
+fn render_schedule_list(f: &mut Frame, app: &App, area: Rect) {
+    use cleansys_core::engine::schedule::State;
+    let th = crate::theme::th();
+    let popup = centered_popup(area, 80, 70);
+    let mut lines = vec![
+        Line::from(Span::styled(
+            format!(
+                "⏰ Automatic cleaning — {} schedule(s)",
+                app.schedule_rows.len()
+            ),
+            Style::default().fg(th.accent).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+    ];
+    for (i, row) in app.schedule_rows.iter().enumerate() {
+        let sel = i == app.schedule_selected;
+        let (dot, color) = match row.state {
+            State::Active(_) => ("●", th.success),
+            State::Paused => ("⏸", th.muted),
+            State::Missing => ("!", th.warning),
+        };
+        let style = if sel {
+            Style::default()
+                .fg(crate::theme::bg(&th))
+                .bg(th.accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(vec![
+            Span::raw(if sel { "▶ " } else { "  " }),
+            Span::styled(dot, Style::default().fg(color)),
+            Span::styled(
+                format!(" [{}] {} ", row.schedule.id, row.schedule.describe()),
+                style,
+            ),
+            Span::styled(
+                format!(" {}", row.schedule.scope_label()),
+                Style::default().fg(th.muted),
+            ),
+        ]));
+        let last = row.last_run.as_ref().map_or("never run".to_string(), |l| {
+            format!(
+                "last run {} — freed {}",
+                l.ago(),
+                format_size(l.bytes_freed)
+            )
+        });
+        lines.push(Line::from(Span::styled(
+            format!("      {} · {last}", row.state.label()),
+            Style::default().fg(th.muted),
+        )));
+    }
+    lines.push(Line::from(""));
+    if !app.schedule_message.is_empty() {
+        lines.push(Line::from(Span::styled(
+            app.schedule_message.clone(),
+            Style::default().fg(th.warning),
+        )));
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(
+        "↑/↓ select   Enter edit   n new   p pause/resume   d delete   Esc close",
+        Style::default().fg(th.success).add_modifier(Modifier::BOLD),
+    )));
+    let widget = Paragraph::new(lines)
+        .block(
+            Block::default()
+                .title("Schedules")
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(th.accent)),
+        )
+        .wrap(Wrap { trim: false });
+    clear_popup(f, popup);
+    f.render_widget(widget, popup);
+}
+
+/// Editor for one schedule.
+fn render_schedule_editor(f: &mut Frame, app: &App, area: Rect) {
     use crate::app::ScheduleField;
     use cleansys_core::engine::schedule::{Backend, Frequency, Scope, WEEKDAYS};
 
@@ -2033,7 +2120,11 @@ fn render_schedule(f: &mut Frame, app: &App, area: Rect) {
 
     let mut lines = vec![
         Line::from(vec![Span::styled(
-            "⏰ Automatic cleaning",
+            format!(
+                "⏰ Schedule [{}]{}",
+                d.id,
+                if d.enabled { "" } else { " (paused)" }
+            ),
             Style::default()
                 .fg(crate::theme::th().accent)
                 .add_modifier(Modifier::BOLD),
@@ -2143,7 +2234,7 @@ fn render_schedule(f: &mut Frame, app: &App, area: Rect) {
     )));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "↑/↓ field   ←/→ change   Enter enable/update   d remove   Esc close",
+        "↑/↓ field   ←/→ change   Enter save   Esc back",
         Style::default()
             .fg(crate::theme::th().success)
             .add_modifier(Modifier::BOLD),

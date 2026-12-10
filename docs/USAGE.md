@@ -25,7 +25,7 @@ sidebar collapses into a one-line category bar (Tab / Shift+Tab).
 | `S` | **Scan** — measure every cleaner (`R` still works as an alias) |
 | `x` | Opt the highlighted cleaner in / out of scanning (saved as `disabled_cleaners` in `settings.json`); a switched-off row says *scan off · x to enable* |
 | `X` | Opt the whole category of the highlighted cleaner in / out of scanning (saved as `enabled_categories` / `disabled_categories`). Slow categories (project build folders, large and old files, app caches, games, …) start **off**; the list is `../crates/cleansys-core/src/scan_defaults.toml`. Precedence: cleaner, then category, then default. The GUI and web UI have a *Scan* switch per category and per cleaner |
-| `C` | **Schedule** automatic cleaning |
+| `C` | **Schedules** — list, add, edit, pause, delete automatic cleaning |
 | `L` | Show / hide the **activity log** under the list |
 | `o` / `i` | **Settings** / **About** overlay (`Tab` switches; see [Settings & About](#settings--about)) |
 | `?`, `Esc`, `q` | Help · back/cancel · quit |
@@ -121,7 +121,7 @@ cleansys scan   [selection] [--json]    # preview only (alias: `rescan` — run 
 cleansys clean  [selection] [-n] [-y] [--rescan]   # run (prompts per item unless -y); --rescan shows what's left
 cleansys auto   [-y] [--rescan]         # same --rescan after the auto clean
 cleansys scan|clean|auto -x <path>      # never touch a path (details-view "untick", repeatable)
-cleansys schedule install|show|remove|run-now
+cleansys schedule install|show|pause|resume|remove|run-now
 cleansys config show|add-root|remove-root|exclude|min-age
 cleansys scanning [on|off <category|id>]  # what the TUI/GUI/web scan (see Choosing what is scanned)
 cleansys user|system [-y]               # the classic one-shot runners
@@ -182,9 +182,24 @@ cleansys schedule install --every daily --at 02:00 --scope extended
 cleansys schedule install --every hourly --at 0:15                # every hour at :15
 cleansys schedule install --every minutes --interval 10        # every 10 minutes (1-59)
 cleansys schedule install --scope selected -i proj-rust -i dev-gradle-caches
-cleansys schedule show        # when, what, active?, last run
-cleansys schedule remove
 ```
+
+You can have **several schedules** — say hourly for caches and weekly for a deeper clean. Each one has an id
+(`default` for the first, then `2`, `3`, …) and its own OS job:
+
+```bash
+cleansys schedule install --new --every hourly --at 0:15   # add another schedule
+cleansys schedule install --schedule 2 --every daily --at 04:00   # change schedule 2
+cleansys schedule show                # every schedule: when, what, state (active / paused), last run
+cleansys schedule pause 2             # keep it, stop it running
+cleansys schedule resume 2
+cleansys schedule remove 2            # delete it and its OS job
+cleansys schedule run-now 2           # run it once, now
+```
+
+(`pause`, `resume`, `remove` and `run-now` need no id while there is only one schedule.) In the **TUI** (`C`),
+**GUI** and **web UI** (`/schedule`) the same list is shown with Edit, Pause/Resume and Delete per schedule and a
+*New schedule* button. Existing single-schedule setups keep working: the old schedule becomes `default`.
 
 | OS | Mechanism |
 |----|-----------|
@@ -192,7 +207,7 @@ cleansys schedule remove
 | macOS | launchd agent in `~/Library/LaunchAgents` |
 | Windows | Task Scheduler (`schtasks`) |
 
-The job runs `cleansys auto --scheduled`, which reads `~/.config/cleansys/schedule.json` — so changing the *scope*
+Each job runs `cleansys auto --scheduled --schedule <id>`, which reads `~/.config/cleansys/schedules.json` — so changing the *scope*
 needs no reinstall. Unattended runs **only touch user-land cleaners, skip applications that are running, and never
 include `caution` cleaners** unless you explicitly ticked them (scope *selected*). The result ("freed 3.2 GB,
 12 cleaners, 1 skipped") is recorded and shown in the TUI/GUI schedule screen; the log is

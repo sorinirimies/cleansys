@@ -394,6 +394,113 @@ fn schedule_overlay_fields_adjust_and_wrap() {
     assert_eq!(app.schedule_draft.minute, 0);
 }
 
+fn sched_row(id: &str, enabled: bool) -> cleansys_core::engine::schedule::Row {
+    use cleansys_core::engine::schedule::{Row, Schedule, State};
+    Row {
+        schedule: Schedule {
+            id: id.into(),
+            enabled,
+            ..Schedule::default()
+        },
+        state: if enabled {
+            State::Active("cron")
+        } else {
+            State::Paused
+        },
+        last_run: None,
+    }
+}
+
+/// The schedule overlay opened on a list of three schedules (no disk or OS involved).
+fn app_with_schedule_list() -> App {
+    let mut app = App::new();
+    app.persist = false;
+    app.schedule_open = true;
+    app.schedule_editing = false;
+    app.schedule_rows = vec![
+        sched_row("default", true),
+        sched_row("2", false),
+        sched_row("3", true),
+    ];
+    app
+}
+
+#[test]
+fn schedule_list_selection_wraps_and_edit_loads_the_highlighted_schedule() {
+    let mut app = app_with_schedule_list();
+    assert_eq!(app.schedule_selected, 0);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.schedule_selected, 2);
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.schedule_selected, 0, "wraps forward");
+    key(&mut app, KeyCode::Up);
+    assert_eq!(app.schedule_selected, 2, "wraps backward");
+
+    key(&mut app, KeyCode::Up);
+    assert_eq!(app.schedule_selected, 1);
+    key(&mut app, KeyCode::Enter);
+    assert!(app.schedule_editing);
+    assert_eq!(app.schedule_draft.id, "2");
+    assert!(
+        !app.schedule_draft.enabled,
+        "a paused schedule stays paused when edited"
+    );
+    assert!(app.schedule_installed.is_none());
+}
+
+#[test]
+fn schedule_new_starts_a_draft_with_an_unused_id_and_esc_walks_back_out() {
+    let mut app = app_with_schedule_list();
+    press(&mut app, 'n');
+    assert!(app.schedule_editing);
+    assert!(app.schedule_draft.enabled);
+    assert_eq!(
+        app.schedule_draft.id,
+        cleansys_core::engine::schedule::next_id(&cleansys_core::engine::schedule::list())
+    );
+
+    // Esc in the editor goes back to the list (it is not empty) ...
+    app.schedule_rows = vec![sched_row("default", true)];
+    key(&mut app, KeyCode::Esc);
+    assert!(app.schedule_open && !app.schedule_editing);
+    // ... Esc in the list closes the overlay.
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.schedule_open);
+}
+
+#[test]
+fn schedule_delete_needs_a_second_d_and_any_other_key_cancels() {
+    let mut app = app_with_schedule_list();
+    press(&mut app, 'd');
+    assert!(app.schedule_confirm_delete);
+    assert!(app.schedule_message.contains("again"));
+    assert_eq!(app.schedule_rows.len(), 3, "first d deletes nothing");
+
+    key(&mut app, KeyCode::Down);
+    assert!(!app.schedule_confirm_delete, "moving cancels the delete");
+    press(&mut app, 'd');
+    press(&mut app, 'x');
+    assert!(!app.schedule_confirm_delete, "any other key cancels too");
+    assert_eq!(app.schedule_rows.len(), 3);
+}
+
+#[test]
+fn schedule_keys_do_nothing_on_an_empty_list() {
+    let mut app = App::new();
+    app.persist = false;
+    app.schedule_open = true;
+    app.schedule_editing = false;
+    app.schedule_rows.clear();
+    for c in ['p', 'd', 'e'] {
+        press(&mut app, c);
+    }
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.schedule_selected, 0);
+    assert!(app.schedule_open && !app.schedule_editing);
+}
+
 #[test]
 fn schedule_overlay_minutes_and_hourly_show_the_right_rows() {
     use cleansys_core::engine::schedule::Frequency;

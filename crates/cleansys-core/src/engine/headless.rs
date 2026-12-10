@@ -441,7 +441,7 @@ pub fn run_auto(extra: &Selection, yes: bool, dry_run: bool, json: bool) -> Resu
         .collect();
     let outcomes = execute(&to_run, RunOptions::execute());
     let mut last = totals(&outcomes);
-    last.save().ok();
+    last.save_for(super::schedule::DEFAULT_ID).ok();
     if json {
         println!("{}", serde_json::to_string_pretty(&outcomes)?);
     } else {
@@ -470,12 +470,29 @@ pub fn selection_for(schedule: &Schedule) -> Selection {
     }
 }
 
-/// Entry point of the OS-scheduled job (`cleansys auto --scheduled`).
-/// Never prompts; cleans per the saved schedule; records [`LastRun`].
-pub fn run_scheduled() -> Result<u64> {
-    let Some(schedule) = Schedule::load() else {
-        bail!("no schedule configured — run `cleansys schedule install` first");
+/// Entry point of the OS-scheduled job (`cleansys auto --scheduled [--schedule <id>]`).
+/// Never prompts; cleans per the saved schedule `id` (default: the `default` one, else the
+/// first); records [`LastRun`]. A paused schedule does nothing.
+pub fn run_scheduled(id: Option<&str>) -> Result<u64> {
+    let all = super::schedule::list();
+    let found = match id {
+        Some(id) => all.into_iter().find(|s| s.id == id),
+        None => all
+            .iter()
+            .find(|s| s.id == super::schedule::DEFAULT_ID)
+            .or(all.first())
+            .cloned(),
     };
+    let Some(schedule) = found else {
+        bail!("no such schedule — run `cleansys schedule install` first");
+    };
+    if !schedule.enabled {
+        println!(
+            "[cleansys] schedule {} is paused — nothing to do",
+            schedule.id
+        );
+        return Ok(0);
+    }
     let mut sel = selection_for(&schedule);
     // Unattended runs never touch root cleaners that need a password.
     let jobs: Vec<Job> = select(load_categories(), &sel)?
@@ -503,7 +520,7 @@ pub fn run_scheduled() -> Result<u64> {
     }
     let mut last = totals(&outcomes);
     last.scheduled = true;
-    last.save().ok();
+    last.save_for(&schedule.id).ok();
     println!(
         "[cleansys] done — freed {} in {} item(s); {} skipped, {} failed",
         format_size(last.bytes_freed),
