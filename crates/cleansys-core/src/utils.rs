@@ -3,6 +3,86 @@ use colored::Colorize;
 use std::io::{self, Write};
 use std::process::Command;
 
+/// How long a measuring command (a dry run, `yarn cache dir`, `git ls-files`) may take
+/// before it is given up on. A stuck program (a Docker socket nobody answers) must not
+/// hold a scan up forever.
+pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Programs that ran past [`PROBE_TIMEOUT`] once: not asked again in this process, so
+/// the other cleaners that use them answer at once (a circuit breaker that stays open).
+fn stuck_programs() -> &'static std::sync::Mutex<std::collections::HashSet<std::ffi::OsString>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<std::ffi::OsString>>> =
+        std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// Run `cmd` (stdin closed) and collect its output, killing it after `limit`. A program
+/// that timed out before is not started again: `TimedOut` at once.
+pub fn output_within(
+    cmd: &mut Command,
+    limit: std::time::Duration,
+) -> io::Result<std::process::Output> {
+    use std::io::Read;
+    let program = cmd.get_program().to_os_string();
+    if stuck_programs()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&program)
+    {
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "timed out before"));
+    }
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    // Read both pipes while waiting, so a chatty program never blocks on a full pipe.
+    let drain = |r: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut v);
+            }
+            v
+        })
+    };
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|r| Box::new(r) as Box<dyn Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|r| Box::new(r) as Box<dyn Read + Send>),
+    );
+    let deadline = std::time::Instant::now() + limit;
+    let mut pause = std::time::Duration::from_millis(1);
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            stuck_programs()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(program);
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "took too long"));
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(50));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    })
+}
+
 /// Check if the program is running with root privileges (Unix) or an
 /// elevated/Administrator token (Windows).
 #[cfg(unix)]
@@ -574,5 +654,48 @@ mod cache_tests {
         for (n, p) in dirs.iter().enumerate() {
             assert_eq!(get_size_cached(p), ((n + 1) * 10) as u64);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod timeout_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn output_within_returns_output_and_kills_a_stuck_program_once() {
+        let o = output_within(
+            Command::new("sh").args(["-c", "echo hi; echo err >&2"]),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(o.status.success());
+        assert_eq!(o.stdout, b"hi\n");
+        assert_eq!(o.stderr, b"err\n");
+        // A big output never deadlocks on a full pipe.
+        let big = output_within(
+            Command::new("sh").args(["-c", "head -c 1000000 /dev/zero"]),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(big.stdout.len(), 1_000_000);
+
+        // `sleep` is stuck: killed at the deadline, then refused at once.
+        let t = Instant::now();
+        let e =
+            output_within(Command::new("sleep").arg("30"), Duration::from_millis(200)).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "killed, not waited for"
+        );
+        let t = Instant::now();
+        let e = output_within(Command::new("sleep").arg("0"), Duration::from_secs(10)).unwrap_err();
+        assert_eq!(
+            e.kind(),
+            io::ErrorKind::TimedOut,
+            "the program is not asked again"
+        );
+        assert!(t.elapsed() < Duration::from_millis(100));
     }
 }

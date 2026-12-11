@@ -857,11 +857,11 @@ fn dry_run_candidates(program: &str, preview_args: &[String]) -> Option<Vec<Path
         .iter()
         .map(|a| paths::expand(a, &paths::lookup_env))
         .collect();
-    let out = std::process::Command::new(program)
-        .args(&args)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()?;
+    let out = crate::utils::output_within(
+        std::process::Command::new(program).args(&args),
+        crate::utils::PROBE_TIMEOUT,
+    )
+    .ok()?;
     if !out.status.success() {
         debug!("dry run of {program} failed");
         return None;
@@ -1204,17 +1204,22 @@ fn tracked_in_repo(root: &Path, dirs: &[PathBuf]) -> std::collections::HashSet<P
     let rel_list: Vec<&Path> = rels.keys().copied().collect();
     // Stay well under the OS argument limit.
     for chunk in rel_list.chunks(512) {
-        let Ok(o) = std::process::Command::new("git")
-            .arg("--literal-pathspecs")
-            .arg("-C")
-            .arg(root)
-            .args(["ls-files", "-z", "--"])
-            .args(chunk)
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-        else {
-            return hit;
+        let o = match crate::utils::output_within(
+            std::process::Command::new("git")
+                .arg("--literal-pathspecs")
+                .arg("-C")
+                .arg(root)
+                .args(["ls-files", "-z", "--"])
+                .args(chunk),
+            crate::utils::PROBE_TIMEOUT,
+        ) {
+            Ok(o) => o,
+            // Git stuck on this repository: don't guess, offer none of its folders.
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                return dirs.iter().cloned().collect();
+            }
+            // No git at all: nothing counts as tracked (as without a repository).
+            Err(_) => return hit,
         };
         if !o.status.success() {
             continue;

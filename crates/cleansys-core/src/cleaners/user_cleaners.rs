@@ -307,10 +307,10 @@ fn clean_package_caches(opts: RunOptions) -> Result<CleaningResult> {
     // Clean the yarn cache via the yarn CLI, if available — measure its real
     // cache directory size before/after rather than guessing. In preview
     // mode we never invoke `yarn cache clean` (it has real side effects).
-    if let Ok(dir_output) = std::process::Command::new("yarn")
-        .args(["cache", "dir"])
-        .output()
-        && dir_output.status.success()
+    if let Ok(dir_output) = crate::utils::output_within(
+        std::process::Command::new("yarn").args(["cache", "dir"]),
+        crate::utils::PROBE_TIMEOUT,
+    ) && dir_output.status.success()
     {
         let yarn_dir = String::from_utf8_lossy(&dir_output.stdout)
             .trim()
