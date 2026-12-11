@@ -1945,7 +1945,7 @@ impl App {
         }
         if let Some(u) = self.usage.as_mut() {
             if u.pending.is_some() {
-                u.confirm_key(key.code, &self.engine_cfg);
+                crate::usage_view::confirm_key(u, key.code, &self.engine_cfg);
                 return Ok(false);
             }
             match key.code {

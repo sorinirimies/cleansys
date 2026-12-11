@@ -121,6 +121,9 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
         }
         Message::AnimationTick => {
             state.anim_tick = state.anim_tick.wrapping_add(1);
+            if let Some(b) = state.usage.as_mut() {
+                b.poll();
+            }
             Task::none()
         }
         Message::WindowPreset(p) => resize_window(state, p.size()),
@@ -410,6 +413,94 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
 
         Message::OpenSchedule => {
             state.open_schedule();
+            Task::none()
+        }
+        Message::OpenUsage => {
+            if state.usage.is_none()
+                && let Some(home) = cleansys_core::cleaners::platform::home_dir()
+            {
+                state.usage = Some(cleansys_core::engine::usage::Browser::open(home));
+            }
+            Task::none()
+        }
+        Message::CloseUsage => {
+            if !state.usage_deleting {
+                state.usage = None;
+            }
+            Task::none()
+        }
+        Message::UsageOpen(i) => {
+            if let Some(b) = state.usage.as_mut() {
+                b.open_child(i);
+            }
+            Task::none()
+        }
+        Message::UsageUp => {
+            if let Some(b) = state.usage.as_mut() {
+                b.ascend();
+            }
+            Task::none()
+        }
+        Message::UsageRestart => {
+            if !state.usage_deleting
+                && let Some(home) = cleansys_core::cleaners::platform::home_dir()
+            {
+                state.usage = Some(cleansys_core::engine::usage::Browser::open(home));
+            }
+            Task::none()
+        }
+        Message::UsageDelete(i) => {
+            if let Some(b) = state.usage.as_mut() {
+                b.select(i);
+                if b.cursor == i {
+                    b.request_delete();
+                }
+            }
+            Task::none()
+        }
+        Message::UsageTogglePermanent => {
+            if let Some(b) = state.usage.as_mut() {
+                b.toggle_permanent();
+            }
+            Task::none()
+        }
+        Message::UsageCancel => {
+            if let Some(b) = state.usage.as_mut() {
+                b.cancel_delete();
+            }
+            Task::none()
+        }
+        Message::UsageConfirm => {
+            let Some(p) = state.usage.as_mut().and_then(cleansys_core::engine::usage::Browser::take_pending) else {
+                return Task::none();
+            };
+            state.usage_deleting = true;
+            let cfg = cleansys_core::engine::EngineConfig::load();
+            let job = p.clone();
+            // Deleting a big folder takes a while: never on the UI thread.
+            let (tx, rx) = iced::futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let r = cleansys_core::engine::trash::delete_entry(&job.path, job.mode, &cfg)
+                    .map(|_| ());
+                let _ = tx.send(r);
+            });
+            Task::perform(
+                async move {
+                    rx.await
+                        .unwrap_or_else(|_| Err("the delete stopped unexpectedly".to_string()))
+                },
+                move |r| Message::UsageDeleted(p.clone(), r),
+            )
+        }
+        Message::UsageDeleted(p, r) => {
+            state.usage_deleting = false;
+            if let Some(b) = state.usage.as_mut() {
+                if r.is_ok() {
+                    // Sizes of the cleaners may have changed too.
+                    cleansys_core::utils::clear_size_cache();
+                }
+                b.finish_delete(&p, r);
+            }
             Task::none()
         }
         Message::CloseSchedule => {
@@ -1027,6 +1118,76 @@ fn request_preview(state: &mut CleanSysGui) -> Task<Message> {
 mod tests {
     use super::*;
     use crate::state::CleanSysGui;
+
+    fn usage_state(dir: &std::path::Path) -> CleanSysGui {
+        let mut state = CleanSysGui::new();
+        state.usage = Some(cleansys_core::engine::usage::Browser::open(
+            dir.to_path_buf(),
+        ));
+        for _ in 0..2000 {
+            let _ = update(&mut state, Message::AnimationTick);
+            if !state.usage.as_ref().unwrap().measuring() {
+                return state;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("measuring never finished");
+    }
+
+    #[test]
+    fn disk_usage_is_picked_up_on_the_tick_and_browses_down_and_up() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("sub")).unwrap();
+        std::fs::write(d.path().join("sub/inner"), vec![0u8; 80_000]).unwrap();
+        std::fs::write(d.path().join("loose"), vec![0u8; 5_000]).unwrap();
+        let mut state = usage_state(d.path());
+        assert!(state.is_animating() || !state.usage.as_ref().unwrap().measuring());
+        let b = state.usage.as_ref().unwrap();
+        let sub = b.children().iter().position(|c| c.is_dir).unwrap();
+        let _ = update(&mut state, Message::UsageOpen(sub));
+        assert!(state.usage.as_ref().unwrap().path.ends_with("sub"));
+        assert!(state.is_animating(), "a finer measurement is running");
+        let _ = update(&mut state, Message::UsageUp);
+        assert_eq!(state.usage.as_ref().unwrap().path, d.path());
+        let _ = update(&mut state, Message::CloseUsage);
+        assert!(state.usage.is_none());
+    }
+
+    #[test]
+    fn disk_usage_delete_asks_first_runs_off_the_ui_thread_and_reports() {
+        use cleansys_core::engine::trash::Mode;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("victim"), vec![0u8; 40_000]).unwrap();
+        let mut state = usage_state(d.path());
+        let _ = update(&mut state, Message::UsageDelete(0));
+        assert!(
+            state.usage.as_ref().unwrap().pending.is_some(),
+            "asks first"
+        );
+        let _ = update(&mut state, Message::UsageCancel);
+        assert!(state.usage.as_ref().unwrap().pending.is_none());
+        assert!(d.path().join("victim").exists());
+
+        let _ = update(&mut state, Message::UsageDelete(0));
+        // Permanent: a test never touches the real trash.
+        if cleansys_core::engine::trash::TRASH_SUPPORTED {
+            let _ = update(&mut state, Message::UsageTogglePermanent);
+        }
+        let p = state.usage.as_ref().unwrap().pending.clone().unwrap();
+        assert_eq!(p.mode, Mode::Permanent);
+        let _ = update(&mut state, Message::UsageConfirm);
+        assert!(state.usage_deleting, "the delete runs on a worker");
+        assert!(state.usage.as_ref().unwrap().pending.is_none());
+        // Closing waits until the delete has reported.
+        let _ = update(&mut state, Message::CloseUsage);
+        assert!(state.usage.is_some());
+        // What the worker reports back:
+        let _ = update(&mut state, Message::UsageDeleted(p, Ok(())));
+        assert!(!state.usage_deleting);
+        let b = state.usage.as_ref().unwrap();
+        assert!(b.children().is_empty(), "gone from the list");
+        assert!(b.message.as_deref().unwrap().starts_with("Deleted"));
+    }
 
     #[test]
     fn a_locked_out_account_is_reported_as_such_not_as_a_wrong_password() {

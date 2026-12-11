@@ -176,7 +176,7 @@ async fn home(cx: &Cx) -> Result<impl View> {
                 </section>
             </div>
             action_bar(snap: &snap, back: back.clone(), cat: active, hide: hide)
-            <footer>"Local only · " <a href="/schedule">"Schedule"</a> " · " <a href="/api/categories">"JSON"</a> " · " <a href="/api/status">"status"</a></footer>
+            <footer>"Local only · " <a href="/schedule">"Schedule"</a> " · " <a href="/usage">"Disk usage"</a> " · " <a href="/api/categories">"JSON"</a> " · " <a href="/api/status">"status"</a></footer>
         )
     })
 }

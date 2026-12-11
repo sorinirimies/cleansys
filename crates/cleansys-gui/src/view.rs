@@ -30,6 +30,9 @@ pub fn view(state: &CleanSysGui) -> Element<'_, Message> {
     if state.schedule_open {
         return schedule_dialog(state, &c);
     }
+    if state.usage.is_some() {
+        return usage_dialog(state, &c);
+    }
     if state.settings_open {
         return settings_dialog(state, &c);
     }
@@ -173,6 +176,18 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
         .style(action_button_style(c))
         .on_press_maybe((!(state.is_running)).then_some(Message::OpenSchedule));
 
+    let usage_btn = button(
+        text(if layout == Layout::Narrow {
+            "💽"
+        } else {
+            "💽 Disk usage"
+        })
+        .size(13),
+    )
+    .padding([8, 12])
+    .style(action_button_style(c))
+    .on_press(Message::OpenUsage);
+
     let (settings_label, about_label) = if layout == Layout::Narrow {
         ("⚙", "ℹ")
     } else {
@@ -209,6 +224,7 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
                 title,
                 Space::new().width(Length::Fill),
                 schedule,
+                usage_btn,
                 settings_btn,
                 about_btn
             ]
@@ -224,6 +240,7 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
             search,
             clear,
             schedule,
+            usage_btn,
             settings_btn,
             about_btn,
             theme_selector(state.theme_index, state.follow_system),
@@ -2030,6 +2047,199 @@ fn preview_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Me
     modal_backdrop(card.into(), c)
 }
 
+/// "Where did my disk go?": the shared core disk usage browser as a dialog — the same
+/// view as the TUI's `U` and the web UI's `/usage`.
+fn usage_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Message> {
+    use cleansys_core::engine::trash::{Mode, TRASH_SUPPORTED};
+    let c = *c;
+    let Some(b) = state.usage.as_ref() else {
+        return Space::new().into();
+    };
+    let total = b.node.as_ref().map_or(0, |n| n.bytes).max(1);
+    let head = format!(
+        "{}  {}",
+        b.node
+            .as_ref()
+            .map_or_else(|| "measuring…".to_string(), |n| format_size(n.bytes)),
+        b.path.display()
+    );
+
+    let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    if b.loading() {
+        rows.push(
+            text("Measuring this folder (it can take a moment on big drives)…")
+                .size(13)
+                .color(c.muted)
+                .into(),
+        );
+    } else if b.children().is_empty() {
+        rows.push(
+            text("Empty (or unreadable).")
+                .size(13)
+                .color(c.muted)
+                .into(),
+        );
+    }
+    for (i, n) in b.children().iter().enumerate() {
+        let name = n.path.file_name().map_or_else(
+            || n.path.display().to_string(),
+            |f| f.to_string_lossy().into_owned(),
+        );
+        let pct = (n.bytes as f64 / total as f64) as f32;
+        let label = text(if n.is_dir {
+            format!("📁 {name}/")
+        } else {
+            format!("📄 {name}")
+        })
+        .size(13)
+        .color(if n.is_dir { c.accent } else { c.text_primary });
+        let name_el: Element<'a, Message> = if n.is_dir {
+            button(label)
+                .padding(0)
+                .style(button::text)
+                .on_press(Message::UsageOpen(i))
+                .into()
+        } else {
+            label.into()
+        };
+        rows.push(
+            row![
+                text(format_size(n.bytes))
+                    .size(12)
+                    .color(c.text_secondary)
+                    .width(Length::Fixed(80.0)),
+                iced::widget::progress_bar(0.0..=1.0, pct)
+                    .length(Length::Fixed(110.0))
+                    .girth(Length::Fixed(8.0)),
+                text(format!("{:>3.0}%", pct * 100.0))
+                    .size(11)
+                    .color(c.muted)
+                    .width(Length::Fixed(40.0)),
+                container(name_el).width(Length::Fill),
+                button(text("🗑").size(12))
+                    .padding([2, 8])
+                    .style(action_button_style(c))
+                    .on_press_maybe((!state.usage_deleting).then_some(Message::UsageDelete(i))),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into(),
+        );
+    }
+    if let Some(n) = b.node.as_ref().filter(|n| n.hidden > 0) {
+        rows.push(
+            text(format!("… {} in smaller entries", format_size(n.hidden)))
+                .size(12)
+                .color(c.muted)
+                .into(),
+        );
+    }
+
+    let mut content = column![
+        row![
+            text("💽 Disk usage").size(22).color(c.text_primary),
+            Space::new().width(Length::Fill),
+            button(text("↑ Up"))
+                .padding([6, 12])
+                .style(action_button_style(c))
+                .on_press_maybe(b.path.parent().is_some().then_some(Message::UsageUp)),
+            button(text("⟳ Home"))
+                .padding([6, 12])
+                .style(action_button_style(c))
+                .on_press(Message::UsageRestart),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        text(if b.measuring() && !b.loading() {
+            format!("{head}  · refining…")
+        } else {
+            head
+        })
+        .size(13)
+        .color(c.text_secondary),
+    ]
+    .spacing(12)
+    .padding(28)
+    .width(Length::Fill);
+
+    if let Some(p) = &b.pending {
+        let permanent = p.mode == Mode::Permanent;
+        let mut confirm = column![
+            text(if permanent {
+                "Delete permanently?"
+            } else {
+                "Move to trash?"
+            })
+            .size(16)
+            .color(if permanent { c.red } else { c.accent }),
+            text(p.path.display().to_string())
+                .size(13)
+                .color(c.text_primary),
+            text(format!(
+                "{} · {}",
+                format_size(p.bytes),
+                if p.is_dir {
+                    "folder and everything in it"
+                } else {
+                    "file"
+                }
+            ))
+            .size(12)
+            .color(c.text_secondary),
+        ]
+        .spacing(6);
+        if let Some(w) = p.warning {
+            confirm = confirm.push(text(w).size(12).color(c.accent));
+        }
+        let mut buttons = row![
+            button(text(if permanent { "Delete" } else { "Move to trash" }))
+                .padding([6, 14])
+                .style(clean_button_style(c))
+                .on_press(Message::UsageConfirm),
+        ]
+        .spacing(10);
+        if TRASH_SUPPORTED {
+            buttons = buttons.push(
+                button(text(if permanent {
+                    "Use the trash"
+                } else {
+                    "Delete permanently"
+                }))
+                .padding([6, 14])
+                .style(action_button_style(c))
+                .on_press(Message::UsageTogglePermanent),
+            );
+        }
+        buttons = buttons.push(
+            button(text("Cancel"))
+                .padding([6, 14])
+                .style(action_button_style(c))
+                .on_press(Message::UsageCancel),
+        );
+        content = content.push(
+            container(confirm.push(buttons))
+                .padding(12)
+                .style(surface_style(c)),
+        );
+    }
+    if state.usage_deleting {
+        content = content.push(text("Deleting…").size(13).color(c.muted));
+    } else if let Some(m) = &b.message {
+        content = content.push(text(m.clone()).size(13).color(c.accent));
+    }
+    content = content.push(rule::horizontal(1));
+    content = content.push(scrollable(column(rows).spacing(4)).height(Length::Fixed(340.0)));
+    content = content.push(row![
+        button(text("Close"))
+            .padding([8, 16])
+            .style(action_button_style(c))
+            .on_press_maybe((!state.usage_deleting).then_some(Message::CloseUsage)),
+    ]);
+
+    let card = container(content).padding(8).style(surface_style(c));
+    modal_backdrop(card.into(), c)
+}
+
 // ── Animated progress ─────────────────────────────────────────────────────────
 
 /// A round progress ring: a faint track with an accent arc that turns and breathes, drawn on
@@ -2612,6 +2822,28 @@ mod tests {
             1
         );
         let _ = view(&state);
+    }
+
+    #[test]
+    fn view_draws_the_disk_usage_dialog_while_measuring_asking_and_done() {
+        use cleansys_core::engine::usage::Browser;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("sub")).unwrap();
+        std::fs::write(d.path().join("sub/f"), vec![0u8; 50_000]).unwrap();
+        std::fs::write(d.path().join("file"), vec![0u8; 10_000]).unwrap();
+        let mut state = CleanSysGui::new();
+        state.usage = Some(Browser::open(d.path().to_path_buf()));
+        let _ = view(&state); // measuring
+        let b = state.usage.as_mut().unwrap();
+        while b.measuring() {
+            b.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = view(&state); // the list
+        state.usage.as_mut().unwrap().request_delete();
+        let _ = view(&state); // the confirmation
+        state.usage_deleting = true;
+        let _ = view(&state); // deleting
     }
 
     #[test]

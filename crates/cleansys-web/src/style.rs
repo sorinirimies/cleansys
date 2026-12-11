@@ -111,6 +111,14 @@ ul.plain { list-style:none; padding:0; margin:0 0 10px; display:flex; flex-direc
 ul.plain li { display:flex; align-items:center; gap:10px; justify-content:space-between; }
 ul.plain code { word-break:break-all; }
 form.inline { margin:0; }
+form.inline { display:inline; }
+button.link { background:none; border:0; padding:0; color:var(--accent); cursor:pointer; font:inherit; text-align:left; }
+button.link:hover { text-decoration:underline; }
+.usage-table { width:100%; border-collapse:collapse; }
+.usage-table td { padding:3px 8px 3px 0; }
+.usage-table td.bar { width:22%; min-width:80px; }
+.usage .crumbs code { word-break:break-all; }
+.usage .confirm { margin:10px 0; border-color:var(--warn); }
 form.add { display:flex; gap:8px; }
 form.add input[type=text] { flex:1 1 auto; min-width:0; }
 table.kv { border-collapse:collapse; }

@@ -154,4 +154,27 @@ pub enum Message {
     ScheduleToggle(String),
     /// Delete the schedule with this id (asks for a second press).
     ScheduleDelete(String),
+    /// Open the disk usage browser on the home folder.
+    OpenUsage,
+    /// Close the disk usage browser.
+    CloseUsage,
+    /// Open entry `n` of the shown folder.
+    UsageOpen(usize),
+    /// Back to the folder above.
+    UsageUp,
+    /// Measure again from the home folder.
+    UsageRestart,
+    /// Ask to delete entry `n` (opens the confirmation).
+    UsageDelete(usize),
+    /// Switch the pending delete between the trash and permanent.
+    UsageTogglePermanent,
+    /// Drop the pending delete.
+    UsageCancel,
+    /// Carry out the pending delete (on a worker thread).
+    UsageConfirm,
+    /// A delete finished.
+    UsageDeleted(
+        cleansys_core::engine::usage::PendingDelete,
+        Result<(), String>,
+    ),
 }

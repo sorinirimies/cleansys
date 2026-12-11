@@ -7,6 +7,7 @@
 //! | [`app`] | [`ServerOptions`], router, DNS-rebinding guard, [`serve`] |
 //! | [`state`] | shared state: scan results, selection, the clean run (framework-free) |
 //! | [`pages`] | the pages and form routes |
+//! | [`usage`] | the disk usage page (`/usage`, the shared core browser) |
 //! | [`components`] | reusable view components |
 //! | [`api`] | JSON + static routes |
 //! | [`style`] | the responsive stylesheet |
@@ -27,6 +28,7 @@ pub mod pages;
 pub mod state;
 pub mod style;
 pub mod theme;
+pub mod usage;
 pub mod util;
 
 pub use app::{AllowedHosts, ServerOptions, router, serve};

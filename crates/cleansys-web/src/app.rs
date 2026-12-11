@@ -93,6 +93,9 @@ pub async fn serve(opts: ServerOptions) -> std::io::Result<()> {
     // The sudo password prompt is only offered when the password can't leave this machine.
     let elevation = addr.ip().is_loopback() && cleansys_core::utils::supports_sudo_prompt();
     state.allow_elevation(elevation);
+    // Deleting any file from the disk usage page: only when the page can't be reached
+    // from another machine.
+    state.allow_usage_deletes(addr.ip().is_loopback());
     println!("cleansys-web listening on http://{addr}");
     if !addr.ip().is_loopback() {
         eprintln!(

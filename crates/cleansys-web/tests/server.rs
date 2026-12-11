@@ -117,8 +117,11 @@ async fn start() -> SocketAddr {
 }
 
 async fn start_with(categories: Vec<cleansys_core::CleanerCategory>) -> SocketAddr {
+    start_state(Shared::new(categories)).await
+}
+
+async fn start_state(state: Shared) -> SocketAddr {
     sandbox();
-    let state = Shared::new(categories);
     state.set_root(false);
     state.start_scan();
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -871,5 +874,121 @@ async fn a_cleaner_with_scanning_off_is_called_out_on_the_page_in_shared_wording
     assert!(
         !again.body.contains("scanning off"),
         "count disappears when none are off"
+    );
+}
+
+// ── disk usage page (/usage) and stopping a scan ──────────────────────
+
+/// Load `/usage` until the browser has finished measuring.
+async fn usage_settled(addr: SocketAddr) -> Response {
+    for _ in 0..600 {
+        let r = get(addr, "/usage").await;
+        if r.status == 200 && !r.body.contains("measuring…") {
+            return r;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the disk usage page never finished measuring");
+}
+
+/// The `i` of the table row that names `entry`.
+fn row_index(body: &str, entry: &str) -> Option<usize> {
+    body.split("<tr>")
+        .find(|row| row.contains(entry))
+        .and_then(|row| {
+            let at = row.find("name=\"i\" value=\"")? + "name=\"i\" value=\"".len();
+            row[at..].split('"').next()?.parse().ok()
+        })
+}
+
+#[tokio::test]
+async fn disk_usage_page_browses_the_home_folder_and_deletes_only_after_confirming() {
+    let sb = sandbox();
+    let home = sb
+        .project
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("sandbox home");
+    let junk = home.join("usage-junk-test");
+    std::fs::create_dir_all(&junk).unwrap();
+    std::fs::write(junk.join("blob.bin"), vec![b'u'; 300_000]).unwrap();
+
+    let state = Shared::new(test_categories());
+    state.allow_usage_deletes(true);
+    let addr = start_state(state).await;
+
+    let page = usage_settled(addr).await;
+    assert!(page.body.contains("Disk usage"), "{}", page.body);
+    assert!(page.body.contains("usage-junk-test/"), "folders are listed");
+    let i = row_index(&page.body, "usage-junk-test").expect("a row for the folder");
+
+    // Open it, then go back up.
+    assert_eq!(
+        post(addr, "/usage/open", &format!("i={i}")).await.status,
+        303
+    );
+    let inside = usage_settled(addr).await;
+    assert!(inside.body.contains("blob.bin"), "{}", inside.body);
+    assert_eq!(post(addr, "/usage/up", "").await.status, 303);
+    let page = usage_settled(addr).await;
+    let i = row_index(&page.body, "usage-junk-test").expect("listed again");
+
+    // Asking to delete only asks; cancelling keeps the folder.
+    post(addr, "/usage/delete", &format!("i={i}")).await;
+    let asking = get(addr, "/usage").await;
+    assert!(asking.body.contains("Move to trash?") || asking.body.contains("Delete permanently?"));
+    post(addr, "/usage/cancel", "").await;
+    assert!(junk.exists(), "cancel deletes nothing");
+
+    // Out-of-range rows are ignored.
+    post(addr, "/usage/delete", "i=9999").await;
+    assert!(!get(addr, "/usage").await.body.contains("Move to trash?"));
+
+    // Confirmed, permanently (a test never touches the real trash).
+    post(addr, "/usage/delete", &format!("i={i}")).await;
+    if cleansys_core::engine::trash::TRASH_SUPPORTED {
+        post(addr, "/usage/mode", "").await;
+    }
+    assert!(
+        get(addr, "/usage")
+            .await
+            .body
+            .contains("Delete permanently?")
+    );
+    assert_eq!(post(addr, "/usage/confirm", "").await.status, 303);
+    assert!(!junk.exists(), "deleted after confirming");
+    assert!(get(addr, "/usage").await.body.contains("Deleted:"));
+}
+
+#[tokio::test]
+async fn disk_usage_page_offers_no_delete_unless_the_server_is_local_only() {
+    let addr = start().await; // `allow_usage_deletes` was never called
+    let page = usage_settled(addr).await;
+    assert!(!page.body.contains("/usage/delete"), "no delete buttons");
+    assert!(
+        page.body
+            .contains("only offered when the server listens on this machine only")
+    );
+    post(addr, "/usage/delete", "i=0").await;
+    post(addr, "/usage/confirm", "").await;
+    assert!(
+        !get(addr, "/usage")
+            .await
+            .body
+            .contains("Delete permanently?")
+    );
+}
+
+#[tokio::test]
+async fn stop_scan_button_stops_the_running_scan() {
+    let addr = start().await;
+    // The test cleaners are quick: stop right away, then the status must say idle.
+    let r = post(addr, "/select", "op=stop&back=%2F").await;
+    assert_eq!(r.status, 303);
+    let status = get(addr, "/api/status").await;
+    assert!(
+        status.body.contains("\"scanning\":false"),
+        "{}",
+        status.body
     );
 }

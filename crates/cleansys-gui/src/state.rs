@@ -133,6 +133,10 @@ pub struct CleanSysGui {
     pub window_dirty: bool,
     /// Whether the window is full screen (toggled by F11 / ⌃⌘F).
     pub fullscreen: bool,
+    /// The disk usage browser ("Where did my disk go?"), when open.
+    pub usage: Option<cleansys_core::engine::usage::Browser>,
+    /// A delete from the disk usage browser is being carried out.
+    pub usage_deleting: bool,
     /// Whether the automatic-cleaning (schedule) dialog is visible.
     pub schedule_open: bool,
     /// `true` while editing one schedule; `false` while showing the list of all of them.
@@ -225,6 +229,8 @@ impl CleanSysGui {
             show_log: false,
             expanded: Vec::new(),
             min_age_days: cleansys_core::engine::EngineConfig::load().min_age_days,
+            usage: None,
+            usage_deleting: false,
             schedule_open: false,
             schedule_draft: cleansys_core::engine::schedule::Schedule::default(),
             schedule_editing: false,
@@ -506,7 +512,15 @@ impl CleanSysGui {
     /// Whether anything is in progress, i.e. the animation should be running (an idle
     /// window costs nothing).
     pub fn is_animating(&self) -> bool {
-        self.is_running || self.previewing || self.board.is_scanning()
+        self.is_running
+            || self.previewing
+            || self.board.is_scanning()
+            || self.usage_deleting
+            // The disk usage browser is picked up on the animation tick.
+            || self
+                .usage
+                .as_ref()
+                .is_some_and(cleansys_core::engine::usage::Browser::measuring)
     }
 
     pub fn progress_fraction(&self) -> f32 {

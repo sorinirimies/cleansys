@@ -165,6 +165,11 @@ pub struct Inner {
     sudo_ok: bool,
     auth_fails: u32,
     auth_locked_until: Option<std::time::Instant>,
+    /// The disk usage browser (`/usage`), behind its own lock: a delete in it may take a
+    /// while and must not hold up every other page.
+    usage: Arc<Mutex<Option<cleansys_core::engine::usage::Browser>>>,
+    /// Deleting from the disk usage page is allowed (a loopback server only).
+    usage_deletes: bool,
 }
 
 /// Cheaply clonable handle to the shared state.
@@ -203,6 +208,8 @@ impl Shared {
             sudo_ok: false,
             auth_fails: 0,
             auth_locked_until: None,
+            usage: Arc::new(Mutex::new(None)),
+            usage_deletes: false,
         })))
     }
 
@@ -344,6 +351,47 @@ impl Shared {
             start_scan_locked(&mut g);
         }
         Ok(())
+    }
+
+    /// Allow (or forbid) deleting from the disk usage page. Only for a loopback-bound
+    /// server: anyone who can reach the page could remove any of your files.
+    pub fn allow_usage_deletes(&self, allowed: bool) {
+        self.lock().usage_deletes = allowed;
+    }
+
+    /// Whether the disk usage page may delete.
+    pub fn usage_deletes_allowed(&self) -> bool {
+        self.lock().usage_deletes
+    }
+
+    /// Work with the disk usage browser: it is opened on `start` (default: the home
+    /// folder) the first time, finished measurements are picked up, then `f` runs.
+    pub fn usage<R>(
+        &self,
+        start: Option<std::path::PathBuf>,
+        f: impl FnOnce(&mut cleansys_core::engine::usage::Browser) -> R,
+    ) -> R {
+        let cell = self.lock().usage.clone();
+        let mut g = cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let b = g.get_or_insert_with(|| {
+            cleansys_core::engine::usage::Browser::open(
+                start
+                    .or_else(cleansys_core::cleaners::platform::home_dir)
+                    .unwrap_or_else(|| std::path::PathBuf::from("/")),
+            )
+        });
+        b.poll();
+        f(b)
+    }
+
+    /// Start the disk usage browser over (measured again from `start` or home).
+    pub fn usage_restart(&self) {
+        let cell = self.lock().usage.clone();
+        *cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Allow (or forbid) the in-browser sudo password prompt. Only enable this for a
