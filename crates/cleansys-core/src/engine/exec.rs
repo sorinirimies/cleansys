@@ -998,13 +998,15 @@ pub fn find_project_artifacts(
             artifacts.iter().filter_map(move |art| {
                 let candidate = d.path.join(art);
                 let is_real_dir = fs::symlink_metadata(&candidate).is_ok_and(|m| m.is_dir());
-                (is_real_dir
-                    && is_stale(d, &candidate, min_age)
-                    && !holds_tracked_files(&d.path, art))
-                .then(|| (d.path.clone(), candidate))
+                (is_real_dir && is_stale(d, &candidate, min_age))
+                    .then(|| (d.path.clone(), candidate))
             })
         })
         .collect();
+    // Never offer a folder git tracks files in: asked once per repository, not once
+    // per artifact (a monorepo has hundreds of `build/` folders).
+    let tracked = tracked_by_git(found.iter().map(|(_, a)| a.as_path()));
+    found.retain(|(_, a)| !tracked.contains(a));
     found.sort();
     found.dedup();
     found
@@ -1112,18 +1114,127 @@ fn version_matches_pin(name: &str, pins: &std::collections::HashSet<String>) -> 
     })
 }
 
-/// Does git track anything inside `project/artifact`? Some projects commit what is
+/// How long an answer of [`tracked_by_git`] is reused: the project cleaners of one scan
+/// ask about the same folders (`build/` is an artifact of several of them).
+const TRACKED_TTL: Duration = Duration::from_secs(30);
+
+type TrackedCache = std::collections::HashMap<PathBuf, (std::time::Instant, bool)>;
+
+fn tracked_cache() -> &'static std::sync::Mutex<TrackedCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<TrackedCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Forget which folders git tracks (files were cleaned, or a new scan starts).
+pub fn clear_tracked_cache() {
+    tracked_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+}
+
+/// The git work tree `dir` belongs to: the nearest ancestor with a `.git` (a folder, or
+/// a file for worktrees and submodules).
+fn git_root(dir: &Path) -> Option<&Path> {
+    dir.ancestors().find(|a| a.join(".git").exists())
+}
+
+/// Which of `dirs` hold at least one file tracked by git. Some projects commit what is
 /// usually build output (`vendor/`, `build/`, Unreal's `Binaries/`); those must never be
-/// cleaned. Without git, or outside a repository, nothing counts as tracked.
-fn holds_tracked_files(project: &Path, artifact: &str) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args(["ls-files", "-z", "--", artifact])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .is_ok_and(|o| o.status.success() && !o.stdout.is_empty())
+/// cleaned. One `git ls-files` per
+/// repository (repositories side by side), answers cached for [`TRACKED_TTL`]. A folder
+/// outside any repository, or a git that can't run, counts as untracked.
+fn tracked_by_git<'a>(dirs: impl Iterator<Item = &'a Path>) -> std::collections::HashSet<PathBuf> {
+    use rayon::prelude::*;
+    use std::collections::{HashMap, HashSet};
+    let mut out = HashSet::new();
+    let mut by_repo: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    {
+        let cache = tracked_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for d in dirs {
+            match cache.get(d) {
+                Some((at, tracked)) if at.elapsed() < TRACKED_TTL => {
+                    if *tracked {
+                        out.insert(d.to_path_buf());
+                    }
+                }
+                _ => {
+                    if let Some(root) = git_root(d) {
+                        by_repo
+                            .entry(root.to_path_buf())
+                            .or_default()
+                            .push(d.to_path_buf());
+                    }
+                }
+            }
+        }
+    }
+    let answers: Vec<(PathBuf, bool)> = by_repo
+        .into_par_iter()
+        .flat_map_iter(|(root, dirs)| {
+            let hit = tracked_in_repo(&root, &dirs);
+            dirs.into_iter().map(move |d| {
+                let t = hit.contains(&d);
+                (d, t)
+            })
+        })
+        .collect();
+    let mut cache = tracked_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = std::time::Instant::now();
+    for (d, t) in answers {
+        if t {
+            out.insert(d.clone());
+        }
+        cache.insert(d, (now, t));
+    }
+    out
+}
+
+/// Which of `dirs` (all inside the work tree at `root`) hold a tracked file.
+fn tracked_in_repo(root: &Path, dirs: &[PathBuf]) -> std::collections::HashSet<PathBuf> {
+    let rels: std::collections::HashMap<&Path, &PathBuf> = dirs
+        .iter()
+        .filter_map(|d| d.strip_prefix(root).ok().map(|r| (r, d)))
+        .collect();
+    let mut hit = std::collections::HashSet::new();
+    let rel_list: Vec<&Path> = rels.keys().copied().collect();
+    // Stay well under the OS argument limit.
+    for chunk in rel_list.chunks(512) {
+        let Ok(o) = std::process::Command::new("git")
+            .arg("--literal-pathspecs")
+            .arg("-C")
+            .arg(root)
+            .args(["ls-files", "-z", "--"])
+            .args(chunk)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            return hit;
+        };
+        if !o.status.success() {
+            continue;
+        }
+        for f in o.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()) {
+            let Ok(f) = std::str::from_utf8(f) else {
+                continue;
+            };
+            // The artifact folder this tracked file lies in (if several nest, all of them).
+            for a in Path::new(f).ancestors().skip(1) {
+                if let Some(d) = rels.get(a) {
+                    hit.insert((*d).clone());
+                }
+            }
+        }
+        if hit.len() == rels.len() {
+            break;
+        }
+    }
+    hit
 }
 
 /// A project is "stale" when nothing in it (its files, the artifact dir,
@@ -1762,6 +1873,64 @@ age_by_contents = true
             !arts.iter().any(|a| a.ends_with("kept/vendor")),
             "a vendor/ with tracked files must stay: {arts:?}"
         );
+    }
+
+    #[test]
+    fn tracked_folders_are_found_per_repository_with_odd_names_and_nested_repos() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        if !git(r, &["init", "-q"]) {
+            return; // no git on this machine
+        }
+        // Glob characters in a folder name are taken literally.
+        for f in [
+            "a/build/x",
+            "b[1]/build/x",
+            "c/build/x",
+            "c/build/deep/y",
+            "inner/build/z",
+        ] {
+            write(&r.join(f), 1);
+        }
+        assert!(git(
+            r,
+            &["add", "-f", "a/build/x", "b[1]/build/x", "c/build/deep/y"]
+        ));
+        // A nested repository answers for its own folders.
+        assert!(git(&r.join("inner"), &["init", "-q"]));
+        assert!(git(&r.join("inner"), &["add", "-f", "build/z"]));
+        let outside = tempfile::tempdir().unwrap();
+        write(&outside.path().join("build/q"), 1);
+        let dirs: Vec<PathBuf> = vec![
+            r.join("a/build"),
+            r.join("b[1]/build"),
+            r.join("c/build"),
+            r.join("inner/build"),
+            r.join("b/build"), // not there at all
+            outside.path().join("build"),
+        ];
+        clear_tracked_cache();
+        let t = tracked_by_git(dirs.iter().map(PathBuf::as_path));
+        assert!(t.contains(&r.join("a/build")));
+        assert!(t.contains(&r.join("b[1]/build")), "literal pathspec");
+        assert!(
+            t.contains(&r.join("c/build")),
+            "a tracked file deeper inside counts"
+        );
+        assert!(
+            t.contains(&r.join("inner/build")),
+            "the nested repo is asked"
+        );
+        assert!(!t.contains(&r.join("b/build")));
+        assert!(
+            !t.contains(&outside.path().join("build")),
+            "outside a repo: untracked"
+        );
+        assert_eq!(t.len(), 4);
+        // After untracking (and a cleared cache, as at the start of every scan) it is free.
+        assert!(git(r, &["rm", "-q", "--cached", "a/build/x"]));
+        clear_tracked_cache();
+        assert!(tracked_by_git(std::iter::once(r.join("a/build").as_path())).is_empty());
     }
 
     #[test]

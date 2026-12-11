@@ -98,25 +98,10 @@ impl Query {
         if size == 0 || size < self.min_bytes {
             return false;
         }
-        if !self.extensions.is_empty() || !self.names.is_empty() {
-            let lower = name.to_ascii_lowercase();
-            let by_ext = self
-                .extensions
-                .iter()
-                .any(|e| lower.ends_with(&format!(".{e}")));
-            let by_name = self.names.iter().any(|n| {
-                if let Some(suffix) = n.strip_prefix('*') {
-                    lower.ends_with(suffix) && lower.len() > suffix.len()
-                } else if let Some(prefix) = n.strip_suffix('*') {
-                    lower.starts_with(prefix) && lower.len() > prefix.len()
-                } else {
-                    lower == *n
-                }
-            });
-            // Either list may match (`extensions` and `names` are alternatives).
-            if !(by_ext || by_name) {
-                return false;
-            }
+        if (!self.extensions.is_empty() || !self.names.is_empty())
+            && !name_matches(name, &self.extensions, &self.names)
+        {
+            return false;
         }
         if !self.min_age.is_zero() {
             let age = modified
@@ -128,6 +113,68 @@ impl Query {
         }
         true
     }
+}
+
+/// `name` has one of `extensions` (lower-case, no dot) or matches one of `names`
+/// (lower-case: exact, `*suffix` or `prefix*`). The two lists are alternatives.
+fn name_matches(name: &str, extensions: &[String], names: &[String]) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let by_ext = extensions.iter().any(|e| {
+        lower.len() > e.len()
+            && lower.ends_with(e.as_str())
+            && lower.as_bytes()[lower.len() - e.len() - 1] == b'.'
+    });
+    by_ext
+        || names.iter().any(|n| {
+            if let Some(suffix) = n.strip_prefix('*') {
+                lower.ends_with(suffix) && lower.len() > suffix.len()
+            } else if let Some(prefix) = n.strip_suffix('*') {
+                lower.starts_with(prefix) && lower.len() > prefix.len()
+            } else {
+                lower == *n
+            }
+        })
+}
+
+/// Name filters of the built-in and user small-file cleaners (`min_mb` below the index
+/// threshold, by extension or name: editor swap files, `.DS_Store`, backups). The shared
+/// index records their files too, so they need no walk of their own.
+fn small_filters() -> &'static (Vec<String>, Vec<String>) {
+    static F: std::sync::OnceLock<(Vec<String>, Vec<String>)> = std::sync::OnceLock::new();
+    F.get_or_init(|| {
+        let mut ext = std::collections::BTreeSet::new();
+        let mut names = std::collections::BTreeSet::new();
+        let specs =
+            super::registry::load_all_unfiltered(super::registry::user_spec_dir().as_deref());
+        for spec in &specs {
+            for a in &spec.actions {
+                if let super::spec::Action::LargeFiles {
+                    min_mb,
+                    extensions,
+                    names: n,
+                    ..
+                } = a
+                    && min_mb.saturating_mul(1 << 20) < INDEX_MIN_BYTES
+                    && !(extensions.is_empty() && n.is_empty())
+                {
+                    ext.extend(extensions.iter().map(|e| e.to_ascii_lowercase()));
+                    names.extend(n.iter().map(|e| e.to_ascii_lowercase()));
+                }
+            }
+        }
+        (ext.into_iter().collect(), names.into_iter().collect())
+    })
+}
+
+/// The shared index holds every file `q` can accept.
+fn index_covers(q: &Query) -> bool {
+    if q.min_bytes >= INDEX_MIN_BYTES {
+        return true;
+    }
+    let (ext, names) = small_filters();
+    (!q.extensions.is_empty() || !q.names.is_empty())
+        && q.extensions.iter().all(|e| ext.contains(e))
+        && q.names.iter().all(|n| names.contains(n))
 }
 
 /// A regular file seen by the walk.
@@ -159,15 +206,18 @@ pub fn clear_index() {
     }
 }
 
-/// Walk `roots` once, recording every file `q` accepts.
-fn walk(roots: &[PathBuf], q: &Query) -> Vec<Entry> {
+/// Walk `roots` once, recording every file `keep(name, size, modified)` accepts.
+fn walk<K>(roots: &[PathBuf], keep: &K) -> Vec<Entry>
+where
+    K: Fn(&str, u64, Option<SystemTime>) -> bool + Sync,
+{
     let found: Vec<Vec<Entry>> = super::walk::walk_levels(
         roots.to_vec(),
         MAX_DEPTH,
         MAX_VISITED_DIRS,
         "deep scan",
         |d, _| {
-            let (files, dirs) = scan_dir(d, q);
+            let (files, dirs) = scan_dir(d, keep);
             ((!files.is_empty()).then_some(files), dirs)
         },
     );
@@ -188,14 +238,13 @@ fn shared_index(roots: &[PathBuf]) -> Shared {
     {
         return idx.clone();
     }
-    let q = Query {
-        roots: roots.to_vec(),
-        min_bytes: INDEX_MIN_BYTES,
-        min_age: Duration::ZERO,
-        extensions: Vec::new(),
-        names: Vec::new(),
+    // Big files, and the small ones a small-file cleaner looks for by name.
+    let (ext, names) = small_filters();
+    let keep = |name: &str, size: u64, _: Option<SystemTime>| {
+        size >= INDEX_MIN_BYTES || (size > 0 && name_matches(name, ext, names))
     };
-    let entries = std::thread::scope(|sc| sc.spawn(|| walk(roots, &q)).join().unwrap_or_default());
+    let entries =
+        std::thread::scope(|sc| sc.spawn(|| walk(roots, &keep)).join().unwrap_or_default());
     let idx: Shared = std::sync::Arc::new(entries);
     if let Ok(mut g) = index_cache().lock() {
         g.insert(roots.to_vec(), (std::time::Instant::now(), idx.clone()));
@@ -205,7 +254,7 @@ fn shared_index(roots: &[PathBuf]) -> Shared {
 
 /// `(path, bytes)` of every matching file, biggest first.
 pub fn find_files(q: &Query, cfg: &EngineConfig) -> Vec<(PathBuf, u64)> {
-    let mut hits: Vec<(PathBuf, u64)> = if q.min_bytes >= INDEX_MIN_BYTES {
+    let mut hits: Vec<(PathBuf, u64)> = if index_covers(q) {
         shared_index(&q.roots)
             .iter()
             .filter(|e| {
@@ -215,7 +264,7 @@ pub fn find_files(q: &Query, cfg: &EngineConfig) -> Vec<(PathBuf, u64)> {
             .map(|e| (e.path.clone(), e.size))
             .collect()
     } else {
-        walk(&q.roots, q)
+        walk(&q.roots, &|n: &str, s, m| q.accepts(n, s, m))
             .into_iter()
             .map(|e| (e.path, e.size))
             .collect()
@@ -226,7 +275,10 @@ pub fn find_files(q: &Query, cfg: &EngineConfig) -> Vec<(PathBuf, u64)> {
     hits
 }
 
-fn scan_dir(dir: &Path, q: &Query) -> (Vec<Entry>, Vec<PathBuf>) {
+fn scan_dir<K>(dir: &Path, keep: &K) -> (Vec<Entry>, Vec<PathBuf>)
+where
+    K: Fn(&str, u64, Option<SystemTime>) -> bool,
+{
     let Ok(rd) = fs::read_dir(dir) else {
         return (Vec::new(), Vec::new());
     };
@@ -241,14 +293,15 @@ fn scan_dir(dir: &Path, q: &Query) -> (Vec<Entry>, Vec<PathBuf>) {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
         if ft.is_file() {
-            if let Ok(m) = e.metadata()
-                && q.accepts(name, m.len(), m.modified().ok())
-            {
-                found.push(Entry {
-                    path: e.path(),
-                    size: m.len(),
-                    modified: m.modified().ok(),
-                });
+            if let Ok(m) = e.metadata() {
+                let modified = m.modified().ok();
+                if keep(name, m.len(), modified) {
+                    found.push(Entry {
+                        path: e.path(),
+                        size: m.len(),
+                        modified,
+                    });
+                }
             }
         } else if ft.is_dir()
             && !name.starts_with('.')
@@ -286,10 +339,12 @@ pub fn find_duplicates(q: &Query, cfg: &EngineConfig) -> Vec<(PathBuf, u64)> {
     let mut out: Vec<(PathBuf, u64)> = groups
         .par_iter()
         .flat_map_iter(|(size, paths)| {
-            // Cheap first: hash the first 64 KiB, then the whole file of the survivors.
+            // Cheap first: hash samples (the start, the end and blocks spread between), then
+            // the whole file of the survivors. Files of one size with one header (training
+            // checkpoints, VM disks) split on the samples without being read whole.
             let mut by_head: HashMap<u64, Vec<&PathBuf>> = HashMap::new();
             for p in paths {
-                if let Some(h) = hash_file(p, Some(64 * 1024)) {
+                if let Some(h) = sample_hash(p, *size) {
                     by_head.entry(h).or_default().push(p);
                 }
             }
@@ -302,7 +357,7 @@ pub fn find_duplicates(q: &Query, cfg: &EngineConfig) -> Vec<(PathBuf, u64)> {
                 } else {
                     let mut by_full: HashMap<u64, Vec<&PathBuf>> = HashMap::new();
                     for p in same_head {
-                        if let Some(h) = hash_file(p, None) {
+                        if let Some(h) = hash_file(p) {
                             by_full.entry(h).or_default().push(p);
                         }
                     }
@@ -350,24 +405,95 @@ fn unique_inodes(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths
 }
 
-/// Hash of the first `limit` bytes (or the whole file).
-fn hash_file(p: &Path, limit: Option<usize>) -> Option<u64> {
-    use std::hash::Hasher;
+/// A fast, non-cryptographic 64-bit hash state (multiply-xorshift over 8-byte words).
+/// Equal hashes are never taken as proof: twins are compared byte for byte at the end.
+#[derive(Debug, Clone, Copy)]
+struct FastHash(u64);
+
+impl FastHash {
+    const K: u64 = 0x9E37_79B9_7F4A_7C15;
+
+    fn new() -> Self {
+        Self(Self::K)
+    }
+
+    fn word(&mut self, w: u64) {
+        self.0 = (self.0 ^ w).wrapping_mul(Self::K).rotate_left(29);
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.word(u64::from_le_bytes(*w));
+        }
+        let mut tail = [0u8; 8];
+        tail[..rest.len()].copy_from_slice(rest);
+        self.word(u64::from_le_bytes(tail) ^ (rest.len() as u64) << 56);
+    }
+
+    fn finish(self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        x ^ (x >> 33)
+    }
+}
+
+/// Hash of the whole file.
+fn hash_file(p: &Path) -> Option<u64> {
     use std::io::Read;
     let mut f = fs::File::open(p).ok()?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut left = limit.unwrap_or(usize::MAX);
-    while left > 0 {
-        let want = buf.len().min(left);
-        let n = f.read(&mut buf[..want]).ok()?;
+    let mut h = FastHash::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf).ok()?;
         if n == 0 {
             break;
         }
         h.write(&buf[..n]);
-        left -= n;
     }
     Some(h.finish())
+}
+
+/// Blocks read by [`sample_hash`] between the first and the last 64 KiB.
+const SAMPLES: u64 = 14;
+const SAMPLE_BYTES: u64 = 4096;
+const EDGE_BYTES: u64 = 64 * 1024;
+
+/// Hash of the first and last 64 KiB and [`SAMPLES`] blocks spread evenly between
+/// them (the whole file when it is small). At most ~190 KiB read per file.
+fn sample_hash(p: &Path, size: u64) -> Option<u64> {
+    if size <= 2 * EDGE_BYTES + SAMPLES * SAMPLE_BYTES {
+        return hash_file(p);
+    }
+    let f = fs::File::open(p).ok()?;
+    let mut h = FastHash::new();
+    let mut buf = vec![0u8; usize::try_from(EDGE_BYTES).ok()?];
+    let mut read_at = |off: u64, len: u64, h: &mut FastHash| -> Option<()> {
+        let len = usize::try_from(len).ok()?;
+        read_exact_at(&f, &mut buf[..len], off).ok()?;
+        h.write(&buf[..len]);
+        Some(())
+    };
+    read_at(0, EDGE_BYTES, &mut h)?;
+    let span = size - 2 * EDGE_BYTES - SAMPLE_BYTES;
+    for i in 0..SAMPLES {
+        read_at(EDGE_BYTES + span * i / (SAMPLES - 1), SAMPLE_BYTES, &mut h)?;
+    }
+    read_at(size - EDGE_BYTES, EDGE_BYTES, &mut h)?;
+    Some(h.finish())
+}
+
+#[cfg(unix)]
+fn read_exact_at(f: &fs::File, buf: &mut [u8], off: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(f, buf, off)
+}
+
+#[cfg(not(unix))]
+fn read_exact_at(mut f: &fs::File, buf: &mut [u8], off: u64) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    f.seek(SeekFrom::Start(off))?;
+    f.read_exact(buf)
 }
 
 fn same_bytes(a: &Path, b: &Path) -> bool {
@@ -375,7 +501,7 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
     let (Ok(mut fa), Ok(mut fb)) = (fs::File::open(a), fs::File::open(b)) else {
         return false;
     };
-    let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    let (mut ba, mut bb) = (vec![0u8; 256 * 1024], vec![0u8; 256 * 1024]);
     loop {
         let Ok(na) = fa.read(&mut ba) else {
             return false;
@@ -484,6 +610,60 @@ mod tests {
         assert_eq!(got, Some((1, 1)), "second query reused the first walk");
     }
 
+    /// Like [`second_query_reuses_walk`], for the small files the index records by name.
+    fn small_named_files_come_from_the_shared_walk() -> Option<()> {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("notes.txt.swp"), 12);
+        write(&tmp.path().join("old.bak"), 34);
+        write(&tmp.path().join("plain.txt"), 56);
+        let cfg = EngineConfig::default();
+        let mut q = query(tmp.path());
+        q.min_bytes = 0;
+        q.extensions = vec!["swp".into()];
+        assert!(
+            index_covers(&q),
+            "the built-in vim-swap cleaner's filter is indexed"
+        );
+        assert_eq!(find_files(&q, &cfg).len(), 1);
+        std::fs::remove_file(tmp.path().join("old.bak")).unwrap();
+        q.extensions = vec!["bak".into()];
+        (find_files(&q, &cfg).len() == 1).then_some(())
+    }
+
+    #[test]
+    fn small_file_cleaners_share_the_walk_and_unknown_filters_walk_alone() {
+        assert!(
+            (0..50)
+                .find_map(|_| small_named_files_come_from_the_shared_walk())
+                .is_some(),
+            "a second small-file query reused the walk"
+        );
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("x.weird"), 7);
+        let mut q = query(d.path());
+        q.min_bytes = 0;
+        q.extensions = vec!["weird".into()];
+        assert!(!index_covers(&q), "not a built-in filter");
+        assert_eq!(
+            find_files(&q, &EngineConfig::default()).len(),
+            1,
+            "found by its own walk"
+        );
+        q.extensions.clear();
+        assert!(!index_covers(&q), "every file of any size is never indexed");
+    }
+
+    #[test]
+    fn name_matching_needs_a_real_extension_dot() {
+        let e = |n: &str| name_matches(n, &["swp".into()], &[]);
+        assert!(e("a.swp") && e("A.SWP") && e(".x.swp"));
+        assert!(!e("swp") && !e("aswp") && !e(".swp_old"));
+        assert!(e(".swp"), "as before: the name ends in .swp");
+        let n = |x: &str| name_matches(x, &[], &["*~".into(), "._*".into(), "thumbs.db".into()]);
+        assert!(n("file~") && n("._x") && n("Thumbs.db"));
+        assert!(!n("~") && !n("._") && !n("thumbs.dbx"));
+    }
+
     #[test]
     fn extension_filter_is_case_insensitive() {
         let d = tempfile::tempdir().unwrap();
@@ -568,6 +748,76 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert!(hits[0].0.ends_with("new.bin"));
         assert_eq!(hits[0].1, 150_000);
+    }
+
+    #[test]
+    fn files_that_differ_only_between_the_samples_are_never_twins() {
+        let size = 3 << 20;
+        let base = vec![7u8; size];
+        // A byte no sample reads: just past the first spread block.
+        let mut odd = base.clone();
+        let off = usize::try_from(EDGE_BYTES + SAMPLE_BYTES + 100).unwrap();
+        odd[off] = 8;
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        fs::create_dir_all(r.join("p")).unwrap();
+        fs::write(r.join("p/a.bin"), &base).unwrap();
+        fs::write(r.join("p/b.bin"), &odd).unwrap();
+        let (a, b) = (r.join("p/a.bin"), r.join("p/b.bin"));
+        let n = size as u64;
+        assert_eq!(
+            sample_hash(&a, n),
+            sample_hash(&b, n),
+            "the samples can't tell them apart"
+        );
+        assert_ne!(hash_file(&a), hash_file(&b));
+        clear_index();
+        assert!(
+            find_duplicates(&query(r), &EngineConfig::default()).is_empty(),
+            "a pair: the byte comparison refuses it"
+        );
+        // A group of three (whole-file hashes): only the real twin is offered.
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(r.join("p/c.bin"), &base).unwrap();
+        clear_index();
+        let hits = find_duplicates(&query(r), &EngineConfig::default());
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!(hits[0].0.ends_with("c.bin"), "the newer copy of a.bin");
+    }
+
+    #[test]
+    fn samples_split_files_that_differ_at_the_end_or_in_a_sampled_block() {
+        let size = 2 << 20;
+        let d = tempfile::tempdir().unwrap();
+        let base = vec![1u8; size];
+        let p0 = d.path().join("0");
+        fs::write(&p0, &base).unwrap();
+        let n = size as u64;
+        let h0 = sample_hash(&p0, n);
+        for at in [size - 1, usize::try_from(EDGE_BYTES).unwrap(), 10] {
+            let mut v = base.clone();
+            v[at] = 2;
+            let p = d.path().join(format!("{at}"));
+            fs::write(&p, &v).unwrap();
+            assert_ne!(sample_hash(&p, n), h0, "a change at {at} is sampled");
+        }
+        // Small files are hashed whole.
+        let small = d.path().join("s");
+        fs::write(&small, b"abc").unwrap();
+        assert_eq!(sample_hash(&small, 3), hash_file(&small));
+    }
+
+    #[test]
+    fn fast_hash_sees_length_and_order() {
+        let h = |b: &[u8]| {
+            let mut x = FastHash::new();
+            x.write(b);
+            x.finish()
+        };
+        assert_ne!(h(b""), h(b"\0"));
+        assert_ne!(h(b"ab"), h(b"ba"));
+        assert_ne!(h(&[0u8; 8]), h(&[0u8; 9]));
+        assert_eq!(h(b"same"), h(b"same"));
     }
 
     #[test]

@@ -72,23 +72,26 @@ fn candidates() -> Vec<PathBuf> {
 
 /// Every path an existing cleaner already deletes (globs resolved).
 fn covered_paths(known: &[CleanerSpec]) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for spec in known {
-        for action in &spec.actions {
+    use rayon::prelude::*;
+    let templates: Vec<&str> = known
+        .iter()
+        .flat_map(|spec| &spec.actions)
+        .flat_map(|action| {
             let measured: &[String] = match action {
                 Action::Command { measure, .. } => measure,
                 _ => &[],
             };
-            for tpl in action
+            action
                 .delete_templates()
                 .into_iter()
                 .chain(measured.iter().map(String::as_str))
-            {
-                out.extend(paths::resolve(tpl, &paths::lookup_env));
-            }
-        }
-    }
-    out
+        })
+        .collect();
+    // Each template is a glob lookup on disk: resolve them side by side.
+    templates
+        .par_iter()
+        .flat_map_iter(|tpl| paths::resolve(tpl, &paths::lookup_env))
+        .collect()
 }
 
 fn has_entries(dir: &Path) -> bool {
@@ -105,6 +108,12 @@ fn mtime(p: &Path) -> std::time::SystemTime {
 pub fn build_specs(mut found: Vec<PathBuf>, covered: &[PathBuf]) -> Vec<CleanerSpec> {
     found.sort();
     found.dedup();
+    // "A covered path lies inside `p`, or `p` inside a covered path", in a few hash
+    // lookups per candidate instead of a scan of every covered path (thousands).
+    let exact: HashSet<&Path> = covered.iter().map(PathBuf::as_path).collect();
+    let holds_covered: HashSet<&Path> = covered.iter().flat_map(|c| c.ancestors()).collect();
+    let is_covered =
+        |p: &Path| holds_covered.contains(p) || p.ancestors().any(|a| exact.contains(a));
     found.retain(|p| {
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
             return false;
@@ -114,7 +123,7 @@ pub fn build_specs(mut found: Vec<PathBuf>, covered: &[PathBuf]) -> Vec<CleanerS
             && !is_managed(name)
             && !safety::is_protected(p)
             && has_entries(p)
-            && !covered.iter().any(|c| c.starts_with(p) || p.starts_with(c))
+            && !is_covered(p)
     });
     found.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
     found.truncate(MAX_DISCOVERED);
@@ -170,32 +179,68 @@ pub fn build_specs(mut found: Vec<PathBuf>, covered: &[PathBuf]) -> Vec<CleanerS
 
 /// Cleaners for cache folders found on this machine that `known` does not cover.
 pub fn discover(known: &[CleanerSpec]) -> Vec<CleanerSpec> {
-    if std::env::var_os("CLEANSYS_NO_DISCOVER").is_some()
-        || !crate::settings::load_settings().map_or(true, |s| s.detect_app_caches())
-    {
+    if !discovery_on() {
         return Vec::new();
     }
-    build_specs(candidates(), &covered_paths(known))
+    let covered = covered_paths(known);
+    let found = build_specs(candidates(), &covered);
+    // The sweeper asks about the same sets later: keep them (first answer per process wins,
+    // as before), instead of loading and resolving every cleaner a second time.
+    let _ = CLAIMS.set(Claims::new(dirs_of(&found), &covered));
+    found
+}
+
+/// What the "Application Caches" sweeper must leave alone (see [`is_claimed`]).
+struct Claims {
+    discovered: HashSet<PathBuf>,
+    /// Every covered path and each folder above it.
+    holds_covered: HashSet<PathBuf>,
+}
+
+impl Claims {
+    fn new(discovered: HashSet<PathBuf>, covered: &[PathBuf]) -> Self {
+        Self {
+            discovered,
+            holds_covered: covered
+                .iter()
+                .flat_map(|c| c.ancestors())
+                .map(Path::to_path_buf)
+                .collect(),
+        }
+    }
+}
+
+static CLAIMS: std::sync::OnceLock<Claims> = std::sync::OnceLock::new();
+
+fn claims() -> &'static Claims {
+    CLAIMS.get_or_init(|| {
+        let declared = super::registry::load_declared();
+        let covered = covered_paths(&declared);
+        let discovered = if discovery_on() {
+            dirs_of(&build_specs(candidates(), &covered))
+        } else {
+            HashSet::new()
+        };
+        Claims::new(discovered, &covered)
+    })
+}
+
+fn discovery_on() -> bool {
+    std::env::var_os("CLEANSYS_NO_DISCOVER").is_none()
+        && crate::settings::load_settings().map_or(true, |s| s.detect_app_caches())
 }
 
 /// Folders that have their own detected cleaner. The broad "Application Caches" sweeper
 /// leaves these alone so the same space is never offered twice. Computed once per process.
 pub fn is_discovered(dir: &Path) -> bool {
-    static SET: std::sync::OnceLock<HashSet<PathBuf>> = std::sync::OnceLock::new();
-    SET.get_or_init(|| dirs_of(&discover(&super::registry::load_declared())))
-        .contains(dir)
+    claims().discovered.contains(dir)
 }
 
 /// Folders the "Application Caches" sweeper must leave alone: those with a detected
 /// cleaner, and those that hold a path a declared cleaner (e.g. a browser) already
 /// deletes. Computed once per process.
 pub fn is_claimed(dir: &Path) -> bool {
-    static COVERED: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
-    is_discovered(dir)
-        || COVERED
-            .get_or_init(|| covered_paths(&super::registry::load_declared()))
-            .iter()
-            .any(|p| p.starts_with(dir))
+    is_discovered(dir) || claims().holds_covered.contains(dir)
 }
 
 /// The folders the given (detected) cleaners delete.

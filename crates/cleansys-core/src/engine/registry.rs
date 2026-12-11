@@ -69,9 +69,18 @@ pub fn load_specs() -> Vec<CleanerSpec> {
 
 /// Declared (built-in + user) specs that apply here, without the auto-detected ones.
 pub fn load_declared() -> Vec<CleanerSpec> {
-    let mut specs = load_all_unfiltered(user_spec_dir().as_deref());
-    specs.retain(|s| s.applies_to_current_os() && spec_has_targets(s));
+    use rayon::prelude::*;
+    let specs = load_all_unfiltered(user_spec_dir().as_deref());
+    // Hundreds of glob lookups and `PATH` searches: side by side, order kept.
+    let keep: Vec<bool> = specs
+        .par_iter()
+        .map(|s| s.applies_to_current_os() && spec_has_targets(s))
+        .collect();
     specs
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(s, k)| k.then_some(s))
+        .collect()
 }
 
 /// Built-in + user specs, no OS / existence filtering. Order preserved;

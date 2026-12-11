@@ -1,14 +1,16 @@
-//! The breadth-first, level-parallel directory walk shared by the project scan and the
+//! The parallel (work-stealing) directory walk shared by the project scan and the
 //! deep (large file / duplicate) scan.
 
 use log::warn;
 use std::path::{Path, PathBuf};
 
-/// Walk `roots` level by level, spreading each level over the rayon pool.
+/// Walk `roots` in parallel: every directory is its own rayon task, so a deep folder
+/// never waits for a whole level to finish (no barrier per level; idle threads steal).
 ///
 /// `visit(dir, depth)` returns what it found in `dir` and the sub-directories to enter next.
-/// The walk stops after `max_depth` levels, or (with a warning naming `what`) once more than
-/// `max_dirs` directories were queued.
+/// Directories deeper than `max_depth` are not visited. At most `max_dirs` directories are
+/// visited; past that the walk stops with a warning naming `what`. The order of the
+/// results is not defined (callers sort).
 pub(super) fn walk_levels<T, F>(
     roots: Vec<PathBuf>,
     max_depth: usize,
@@ -20,27 +22,61 @@ where
     T: Send,
     F: Fn(&Path, usize) -> (Option<T>, Vec<PathBuf>) + Sync,
 {
-    use rayon::prelude::*;
-    let mut found = Vec::new();
-    let mut frontier = roots;
-    let mut depth = 0usize;
-    let mut visited = 0usize;
-    while !frontier.is_empty() && depth <= max_depth {
-        visited += frontier.len();
-        if visited > max_dirs {
-            warn!("{what} stopped: too many directories");
-            break;
-        }
-        let level: Vec<(Option<T>, Vec<PathBuf>)> =
-            frontier.par_iter().map(|d| visit(d, depth)).collect();
-        frontier.clear();
-        for (hit, children) in level {
-            found.extend(hit);
-            frontier.extend(children);
-        }
-        depth += 1;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct Walk<'a, T, F> {
+        visit: &'a F,
+        found: Mutex<Vec<T>>,
+        visited: AtomicUsize,
+        capped: AtomicBool,
+        max_depth: usize,
+        max_dirs: usize,
     }
-    found
+
+    fn step<'s, T, F>(s: &rayon::Scope<'s>, w: &'s Walk<'s, T, F>, dir: PathBuf, depth: usize)
+    where
+        T: Send,
+        F: Fn(&Path, usize) -> (Option<T>, Vec<PathBuf>) + Sync,
+    {
+        if w.visited.fetch_add(1, Ordering::Relaxed) >= w.max_dirs {
+            w.capped.store(true, Ordering::Relaxed);
+            return;
+        }
+        let (hit, children) = (w.visit)(&dir, depth);
+        if let Some(h) = hit {
+            w.found
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(h);
+        }
+        if depth < w.max_depth {
+            for c in children {
+                s.spawn(move |s| step(s, w, c, depth + 1));
+            }
+        }
+    }
+
+    let w = Walk {
+        visit: &visit,
+        found: Mutex::new(Vec::new()),
+        visited: AtomicUsize::new(0),
+        capped: AtomicBool::new(false),
+        max_depth,
+        max_dirs,
+    };
+    rayon::scope(|s| {
+        for r in roots {
+            let w = &w;
+            s.spawn(move |s| step(s, w, r, 0));
+        }
+    });
+    if w.capped.load(Ordering::Relaxed) {
+        warn!("{what} stopped: too many directories");
+    }
+    w.found
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -90,6 +126,9 @@ mod tests {
             "root plus its two children; a/b is level 2"
         );
         let capped = walk_levels(vec![d.path().to_path_buf()], 10, 2, "t", |p, _| children(p));
-        assert_eq!(capped.len(), 1, "only the root fits under the cap");
+        assert_eq!(capped.len(), 2, "never more directories than the cap");
+        assert!(
+            walk_levels(vec![d.path().to_path_buf()], 10, 0, "t", |p, _| children(p)).is_empty()
+        );
     }
 }
