@@ -1118,19 +1118,28 @@ fn version_matches_pin(name: &str, pins: &std::collections::HashSet<String>) -> 
 /// ask about the same folders (`build/` is an artifact of several of them).
 const TRACKED_TTL: Duration = Duration::from_secs(30);
 
-type TrackedCache = std::collections::HashMap<PathBuf, (std::time::Instant, bool)>;
+/// Most answers kept (a monorepo has hundreds of artifact folders; the least recently
+/// asked go first).
+const TRACKED_MAX: usize = 20_000;
 
-fn tracked_cache() -> &'static std::sync::Mutex<TrackedCache> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<TrackedCache>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(Default::default)
+fn tracked_cache() -> &'static crate::resilience::Cache<PathBuf, bool> {
+    static CACHE: std::sync::OnceLock<crate::resilience::Cache<PathBuf, bool>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        crate::resilience::Cache::new(
+            crate::resilience::CacheConfig {
+                max_size: TRACKED_MAX,
+                ttl: Some(TRACKED_TTL),
+                eviction: crate::resilience::EvictionStrategy::Lru,
+            },
+            crate::resilience::system_clock(),
+        )
+    })
 }
 
 /// Forget which folders git tracks (files were cleaned, or a new scan starts).
 pub fn clear_tracked_cache() {
-    tracked_cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
+    tracked_cache().clear();
 }
 
 /// The git work tree `dir` belongs to: the nearest ancestor with a `.git` (a folder, or
@@ -1149,24 +1158,20 @@ fn tracked_by_git<'a>(dirs: impl Iterator<Item = &'a Path>) -> std::collections:
     use std::collections::{HashMap, HashSet};
     let mut out = HashSet::new();
     let mut by_repo: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    {
-        let cache = tracked_cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for d in dirs {
-            match cache.get(d) {
-                Some((at, tracked)) if at.elapsed() < TRACKED_TTL => {
-                    if *tracked {
-                        out.insert(d.to_path_buf());
-                    }
+    let cache = tracked_cache();
+    for d in dirs {
+        match cache.get(&d.to_path_buf()) {
+            Some(tracked) => {
+                if tracked {
+                    out.insert(d.to_path_buf());
                 }
-                _ => {
-                    if let Some(root) = git_root(d) {
-                        by_repo
-                            .entry(root.to_path_buf())
-                            .or_default()
-                            .push(d.to_path_buf());
-                    }
+            }
+            None => {
+                if let Some(root) = git_root(d) {
+                    by_repo
+                        .entry(root.to_path_buf())
+                        .or_default()
+                        .push(d.to_path_buf());
                 }
             }
         }
@@ -1181,15 +1186,11 @@ fn tracked_by_git<'a>(dirs: impl Iterator<Item = &'a Path>) -> std::collections:
             })
         })
         .collect();
-    let mut cache = tracked_cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let now = std::time::Instant::now();
     for (d, t) in answers {
         if t {
             out.insert(d.clone());
         }
-        cache.insert(d, (now, t));
+        cache.put(d, t);
     }
     out
 }

@@ -405,38 +405,75 @@ pub fn get_size(path: &str) -> Result<u64> {
     Ok(dir_size(std::path::Path::new(path), 0, MAX_DEPTH))
 }
 
-type SizeCache =
-    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (std::time::Instant, u64)>>;
-
-fn size_cache() -> &'static SizeCache {
-    static C: std::sync::OnceLock<SizeCache> = std::sync::OnceLock::new();
-    C.get_or_init(Default::default)
-}
-
 /// Safety net: a cached size older than this is measured again.
 const SIZE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+/// Most folder sizes remembered (least recently used ones go first).
+const SIZE_CACHE_MAX: usize = 50_000;
+
+/// Remembered folder sizes: a church cache with a time to live and a size limit, on a
+/// clock passed in (so tests expire entries by moving a manual clock).
+pub struct SizeCache(crate::resilience::Cache<std::path::PathBuf, u64>);
+
+impl std::fmt::Debug for SizeCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SizeCache").field(&self.0.len()).finish()
+    }
+}
+
+impl SizeCache {
+    /// A cache of at most `max` sizes, each kept for [`SIZE_CACHE_TTL`].
+    pub fn new(max: usize, clock: crate::resilience::SharedClock) -> Self {
+        Self(crate::resilience::Cache::new(
+            crate::resilience::CacheConfig {
+                max_size: max,
+                ttl: Some(SIZE_CACHE_TTL),
+                eviction: crate::resilience::EvictionStrategy::Lru,
+            },
+            clock,
+        ))
+    }
+
+    /// The remembered size of `path`, or `measure(path)` (then remembered).
+    pub fn get_or(
+        &self,
+        path: &std::path::Path,
+        measure: impl FnOnce(&std::path::Path) -> u64,
+    ) -> u64 {
+        let key = path.to_path_buf();
+        if let Some(n) = self.0.get(&key) {
+            return n;
+        }
+        let n = measure(path);
+        self.0.put(key, n);
+        n
+    }
+
+    /// Forget everything.
+    pub fn clear(&self) {
+        self.0.clear();
+    }
+
+    /// Hits, misses, evictions (for `CLEANSYS_SCAN_TIMING`).
+    pub fn statistics(&self) -> crate::resilience::CacheStatistics {
+        self.0.statistics()
+    }
+}
+
+/// The size cache of this process.
+pub fn size_cache() -> &'static SizeCache {
+    static C: std::sync::OnceLock<SizeCache> = std::sync::OnceLock::new();
+    C.get_or_init(|| SizeCache::new(SIZE_CACHE_MAX, crate::resilience::system_clock()))
+}
 
 /// Forget every remembered size. Call before a fresh scan and after anything is deleted.
 pub fn clear_size_cache() {
-    if let Ok(mut c) = size_cache().lock() {
-        c.clear();
-    }
+    size_cache().clear();
 }
 
 /// Like [`get_size`] but remembers the result, so cleaners whose targets overlap
 /// (or that are measured twice in one scan) walk each tree only once.
 pub fn get_size_cached(path: &std::path::Path) -> u64 {
-    if let Ok(c) = size_cache().lock()
-        && let Some((at, n)) = c.get(path)
-        && at.elapsed() < SIZE_CACHE_TTL
-    {
-        return *n;
-    }
-    let n = dir_size(path, 0, 512);
-    if let Ok(mut c) = size_cache().lock() {
-        c.insert(path.to_path_buf(), (std::time::Instant::now(), n));
-    }
-    n
+    size_cache().get_or(path, |p| dir_size(p, 0, 512))
 }
 
 /// Measure many paths concurrently into the size cache (many small trees are far
@@ -637,6 +674,39 @@ mod cache_tests {
         assert_eq!(get_size_cached(d.path()), 150);
         assert_eq!(get_size_cached(d.path()), 150, "second call is stable");
         assert_eq!(get_size_cached(&d.path().join("missing")), 0);
+    }
+
+    #[test]
+    fn the_size_cache_expires_and_stays_within_its_limit_on_a_manual_clock() {
+        let (clock, shared) = crate::resilience::manual_clock();
+        let c = SizeCache::new(2, shared);
+        let measured = std::cell::Cell::new(0);
+        let m = |n: u64| {
+            let measured = &measured;
+            move |_: &std::path::Path| {
+                measured.set(measured.get() + 1);
+                n
+            }
+        };
+        let (a, b, d) = (
+            std::path::Path::new("/a"),
+            std::path::Path::new("/b"),
+            std::path::Path::new("/d"),
+        );
+        assert_eq!(c.get_or(a, m(1)), 1);
+        assert_eq!(c.get_or(a, m(99)), 1, "remembered");
+        assert_eq!(measured.get(), 1);
+        // Expired after the time to live: measured again.
+        clock.advance_ms(u64::try_from(SIZE_CACHE_TTL.as_millis()).unwrap() + 1);
+        assert_eq!(c.get_or(a, m(2)), 2);
+        // Full: the least recently used goes.
+        c.get_or(b, m(3));
+        c.get_or(a, m(0));
+        c.get_or(d, m(4));
+        assert_eq!(c.get_or(b, m(5)), 5, "b was evicted and is measured again");
+        assert_eq!(c.statistics().evictions, 3, "one expiry and two by size");
+        c.clear();
+        assert_eq!(c.get_or(a, m(6)), 6);
     }
 
     #[test]
