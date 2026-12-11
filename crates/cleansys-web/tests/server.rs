@@ -992,3 +992,18 @@ async fn stop_scan_button_stops_the_running_scan() {
         status.body
     );
 }
+
+#[tokio::test]
+async fn dashboard_sums_up_the_scan_like_the_tui_and_gui() {
+    let addr = start().await;
+    wait_for_scan(addr).await;
+    let r = get(addr, "/dashboard").await;
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("Reclaimable by category"), "{}", r.body);
+    assert!(r.body.contains("By risk") && r.body.contains("Biggest cleaners"));
+    // The fake cleaners report 1234 bytes each; they show by name and category.
+    assert!(r.body.contains("Browser Caches"), "{}", r.body);
+    assert!(r.body.contains("User Land Cleaners"), "{}", r.body);
+    let home = get(addr, "/").await;
+    assert!(home.body.contains("href=\"/dashboard\"") && home.body.contains("href=\"/usage\""));
+}

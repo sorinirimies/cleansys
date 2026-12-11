@@ -154,6 +154,10 @@ pub enum Message {
     ScheduleToggle(String),
     /// Delete the schedule with this id (asks for a second press).
     ScheduleDelete(String),
+    /// Open the dashboard (what the last scan found, summed up).
+    OpenOverview,
+    /// Close the dashboard.
+    CloseOverview,
     /// Open the disk usage browser on the home folder.
     OpenUsage,
     /// Close the disk usage browser.

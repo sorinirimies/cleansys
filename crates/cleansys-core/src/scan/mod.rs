@@ -110,9 +110,11 @@ pub enum EntryState {
 
 mod board;
 mod jobs;
+mod overview;
 mod spawn;
 
 pub use jobs::{Drained, ScanJobs};
+pub use overview::{OVERVIEW_TOP, Overview, RISK_NAMES, risk_index};
 
 pub use spawn::{
     ScanHandle, disabled_positions, scan_off_badge, scan_off_count, scan_off_note, spawn_scan,

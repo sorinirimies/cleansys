@@ -33,6 +33,9 @@ pub fn view(state: &CleanSysGui) -> Element<'_, Message> {
     if state.usage.is_some() {
         return usage_dialog(state, &c);
     }
+    if state.overview_open {
+        return overview_dialog(state, &c);
+    }
     if state.settings_open {
         return settings_dialog(state, &c);
     }
@@ -176,6 +179,17 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
         .style(action_button_style(c))
         .on_press_maybe((!(state.is_running)).then_some(Message::OpenSchedule));
 
+    let overview_btn = button(
+        text(if layout == Layout::Narrow {
+            "📊"
+        } else {
+            "📊 Overview"
+        })
+        .size(13),
+    )
+    .padding([8, 12])
+    .style(action_button_style(c))
+    .on_press(Message::OpenOverview);
     let usage_btn = button(
         text(if layout == Layout::Narrow {
             "💽"
@@ -224,6 +238,7 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
                 title,
                 Space::new().width(Length::Fill),
                 schedule,
+                overview_btn,
                 usage_btn,
                 settings_btn,
                 about_btn
@@ -240,6 +255,7 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
             search,
             clear,
             schedule,
+            overview_btn,
             usage_btn,
             settings_btn,
             about_btn,
@@ -2047,6 +2063,120 @@ fn preview_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Me
     modal_backdrop(card.into(), c)
 }
 
+/// The dashboard: disk use and the shared core [`cleansys_core::Overview`] of the last scan
+/// (per category, per risk, the biggest cleaners) — the TUI's `D`, the web's `/dashboard`.
+fn overview_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Message> {
+    let c = *c;
+    let o = cleansys_core::Overview::new(&state.categories, &state.board);
+    let bar = |label: String, bytes: u64, of: u64, color: Color| -> Element<'a, Message> {
+        let frac = if of == 0 {
+            0.0
+        } else {
+            (bytes as f64 / of as f64) as f32
+        };
+        row![
+            text(label).size(13).color(color).width(Length::Fill),
+            iced::widget::progress_bar(0.0..=1.0, frac.clamp(0.0, 1.0))
+                .length(Length::Fixed(160.0))
+                .girth(Length::Fixed(8.0)),
+            text(format_size(bytes))
+                .size(12)
+                .color(c.text_secondary)
+                .width(Length::Fixed(90.0)),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
+    };
+    let mut body: Vec<Element<'a, Message>> = Vec::new();
+    if let Some(d) = cleansys_core::utils::disk_usage() {
+        body.push(text("Disk").size(16).color(c.text_primary).into());
+        body.push(bar(
+            format!(
+                "{} of {} used · {} free",
+                format_size(d.used()),
+                format_size(d.total),
+                format_size(d.free)
+            ),
+            d.used(),
+            d.total,
+            c.text_primary,
+        ));
+        body.push(bar(
+            "Reclaimable (of used)".to_string(),
+            o.total,
+            d.used(),
+            c.accent,
+        ));
+    }
+    if o.is_empty() {
+        body.push(
+            text(if state.board.is_scanning() {
+                "Measuring what every cleaner can free…"
+            } else {
+                "Nothing to clean right now — the system is tidy."
+            })
+            .size(13)
+            .color(c.muted)
+            .into(),
+        );
+    } else {
+        let max_cat = o.by_category.first().map_or(1, |(_, b)| *b);
+        body.push(
+            text("Reclaimable by category")
+                .size(16)
+                .color(c.text_primary)
+                .into(),
+        );
+        for (name, b) in &o.by_category {
+            body.push(bar(name.clone(), *b, max_cat, c.text_primary));
+        }
+        body.push(text("By risk").size(16).color(c.text_primary).into());
+        let colors = [c.green, c.accent, c.red];
+        for (i, b) in o.by_risk.iter().enumerate() {
+            body.push(bar(
+                cleansys_core::RISK_NAMES[i].to_string(),
+                *b,
+                o.total,
+                colors[i],
+            ));
+        }
+        let max_top = o.top.first().map_or(1, |(_, b)| *b);
+        body.push(
+            text("Biggest cleaners")
+                .size(16)
+                .color(c.text_primary)
+                .into(),
+        );
+        for (name, b) in &o.top {
+            body.push(bar(name.clone(), *b, max_top, c.text_primary));
+        }
+    }
+    let content = column![
+        row![
+            text("📊 Overview").size(22).color(c.text_primary),
+            Space::new().width(Length::Fill),
+            text(format!("{} reclaimable", format_size(o.total)))
+                .size(14)
+                .color(c.accent),
+        ]
+        .align_y(Alignment::Center),
+        rule::horizontal(1),
+        scrollable(column(body).spacing(8)).height(Length::Fixed(380.0)),
+        row![
+            button(text("Close"))
+                .padding([8, 16])
+                .style(action_button_style(c))
+                .on_press(Message::CloseOverview),
+        ],
+    ]
+    .spacing(12)
+    .padding(28)
+    .width(Length::Fill);
+    let card = container(content).padding(8).style(surface_style(c));
+    modal_backdrop(card.into(), c)
+}
+
 /// "Where did my disk go?": the shared core disk usage browser as a dialog — the same
 /// view as the TUI's `U` and the web UI's `/usage`.
 fn usage_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Message> {
@@ -2820,6 +2950,27 @@ mod tests {
         assert_eq!(
             cleansys_core::scan_off_count(&state.categories, &state.disabled_cleaners),
             1
+        );
+        let _ = view(&state);
+    }
+
+    #[test]
+    fn view_draws_the_overview_empty_and_with_results() {
+        let mut state = CleanSysGui::new();
+        state.overview_open = true;
+        let _ = view(&state); // nothing measured yet
+        state.board.start(1);
+        state.board.record(
+            0,
+            0,
+            cleansys_core::ScanInfo {
+                bytes: 4096,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            cleansys_core::Overview::new(&state.categories, &state.board).total,
+            4096
         );
         let _ = view(&state);
     }

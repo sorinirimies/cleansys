@@ -56,9 +56,9 @@ pub use cleaners::cleaned_item::{
 pub use cleaners::{system_cleaners, user_cleaners};
 pub use model::{CleanerCategory, CleanerItem, Risk, Status, load_categories, select_recommended};
 pub use scan::{
-    Drained, EntryState, ScanBoard, ScanEntry, ScanHandle, ScanInfo, ScanJob, ScanJobs,
-    disabled_positions, scan_off_badge, scan_off_count, scan_off_note, spawn_scan,
-    spawn_scan_filtered, spawn_scan_with,
+    Drained, EntryState, OVERVIEW_TOP, Overview, RISK_NAMES, ScanBoard, ScanEntry, ScanHandle,
+    ScanInfo, ScanJob, ScanJobs, disabled_positions, scan_off_badge, scan_off_count, scan_off_note,
+    spawn_scan, spawn_scan_filtered, spawn_scan_with,
 };
 pub use scope::{Scope, nav_scopes, nav_scopes_with_off};
 pub use settings::{Settings, load_settings, save_settings, update_settings};

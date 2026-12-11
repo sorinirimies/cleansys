@@ -133,6 +133,8 @@ pub struct CleanSysGui {
     pub window_dirty: bool,
     /// Whether the window is full screen (toggled by F11 / ⌃⌘F).
     pub fullscreen: bool,
+    /// The dashboard (disk use, reclaimable per category / risk / cleaner) is open.
+    pub overview_open: bool,
     /// The disk usage browser ("Where did my disk go?"), when open.
     pub usage: Option<cleansys_core::engine::usage::Browser>,
     /// A delete from the disk usage browser is being carried out.
@@ -229,6 +231,7 @@ impl CleanSysGui {
             show_log: false,
             expanded: Vec::new(),
             min_age_days: cleansys_core::engine::EngineConfig::load().min_age_days,
+            overview_open: false,
             usage: None,
             usage_deleting: false,
             schedule_open: false,

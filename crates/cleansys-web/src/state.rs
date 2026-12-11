@@ -636,6 +636,12 @@ impl Shared {
         }
     }
 
+    /// The last scan summed up per category, risk and biggest cleaner (`/dashboard`).
+    pub fn overview(&self) -> cleansys_core::Overview {
+        let g = self.lock();
+        cleansys_core::Overview::new(&g.categories, &g.board)
+    }
+
     /// `(category, item)` pairs to list for a category / filter / hide-empty setting.
     pub fn visible(&self, active: usize, filter: &str, hide_empty: bool) -> Vec<(usize, usize)> {
         let g = self.lock();

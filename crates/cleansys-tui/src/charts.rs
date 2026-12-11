@@ -76,60 +76,12 @@ fn frame_block(title: impl Into<String>) -> Block<'static> {
 
 // ── data ───────────────────────────────────────────────────────────────
 
-/// What the dashboard shows.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct DashboardData {
-    /// Reclaimable bytes per category, biggest first (empty ones dropped).
-    pub by_category: Vec<(String, u64)>,
-    /// Reclaimable bytes per risk level: safe, moderate, caution.
-    pub by_risk: [u64; 3],
-    /// Biggest cleaners `(name, bytes)`, biggest first.
-    pub top: Vec<(String, u64)>,
-    /// Reclaimable bytes per `(category, risk index)` flow, for the sankey.
-    pub flows: Vec<(String, usize, u64)>,
-    pub total: u64,
-}
+/// What the dashboard shows: the shared core summary (the GUI and web draw it too).
+pub type DashboardData = cleansys_core::Overview;
 
+/// The dashboard's numbers for the app's last scan.
 pub fn dashboard_data(app: &App) -> DashboardData {
-    let mut d = DashboardData::default();
-    let mut all: Vec<(String, u64)> = Vec::new();
-    for (ci, cat) in app.categories.iter().enumerate() {
-        let mut sum = 0;
-        let mut per_risk = [0u64; 3];
-        for (ii, item) in cat.items.iter().enumerate() {
-            let Some(info) = app.board.get(ci, ii) else {
-                continue;
-            };
-            if info.bytes == 0 {
-                continue;
-            }
-            sum += info.bytes;
-            let ri = match item.risk {
-                Risk::Safe => 0,
-                Risk::Moderate => 1,
-                Risk::Caution => 2,
-            };
-            d.by_risk[ri] += info.bytes;
-            per_risk[ri] += info.bytes;
-            all.push((item.name.clone(), info.bytes));
-        }
-        if sum > 0 {
-            let name = cat
-                .name
-                .trim_end_matches(cleansys_core::model::ROOT_SUFFIX)
-                .to_string();
-            for (ri, b) in per_risk.iter().enumerate().filter(|(_, b)| **b > 0) {
-                d.flows.push((name.clone(), ri, *b));
-            }
-            d.by_category.push((name, sum));
-        }
-    }
-    d.by_category.sort_by_key(|(_, b)| std::cmp::Reverse(*b));
-    all.sort_by_key(|(_, b)| std::cmp::Reverse(*b));
-    d.total = all.iter().map(|(_, b)| b).sum();
-    all.truncate(12);
-    d.top = all;
-    d
+    cleansys_core::Overview::new(&app.categories, &app.board)
 }
 
 /// What the clean report shows.
@@ -772,7 +724,7 @@ pub fn render_dashboard(f: &mut Frame, app: &App, area: Rect) {
         left,
     );
     if let Some(right) = right {
-        let names = ["Safe", "Moderate", "Caution"];
+        let names = cleansys_core::RISK_NAMES;
         let cols = [th().success, th().warning, th().error];
         let rings: Vec<RadialRing> = (0..3)
             .filter(|&i| d.by_risk[i] > 0)
@@ -831,7 +783,7 @@ pub fn render_dashboard(f: &mut Frame, app: &App, area: Rect) {
 
 /// Category → risk flow of the reclaimable bytes (top categories only).
 fn category_risk_sankey(d: &DashboardData) -> Sankey {
-    const RISK: [&str; 3] = ["Safe", "Moderate", "Caution"];
+    const RISK: [&str; 3] = cleansys_core::RISK_NAMES;
     let top: Vec<&str> = d
         .by_category
         .iter()

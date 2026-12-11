@@ -415,6 +415,14 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
             state.open_schedule();
             Task::none()
         }
+        Message::OpenOverview => {
+            state.overview_open = true;
+            Task::none()
+        }
+        Message::CloseOverview => {
+            state.overview_open = false;
+            Task::none()
+        }
         Message::OpenUsage => {
             if state.usage.is_none()
                 && let Some(home) = cleansys_core::cleaners::platform::home_dir()
@@ -471,7 +479,11 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::UsageConfirm => {
-            let Some(p) = state.usage.as_mut().and_then(cleansys_core::engine::usage::Browser::take_pending) else {
+            let Some(p) = state
+                .usage
+                .as_mut()
+                .and_then(cleansys_core::engine::usage::Browser::take_pending)
+            else {
                 return Task::none();
             };
             state.usage_deleting = true;
@@ -1132,6 +1144,15 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("measuring never finished");
+    }
+
+    #[test]
+    fn overview_opens_and_closes() {
+        let mut state = CleanSysGui::new();
+        let _ = update(&mut state, Message::OpenOverview);
+        assert!(state.overview_open);
+        let _ = update(&mut state, Message::CloseOverview);
+        assert!(!state.overview_open);
     }
 
     #[test]

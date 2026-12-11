@@ -9,6 +9,7 @@
 //! | [`pages`] | the pages and form routes |
 //! | [`usage`] | the disk usage page (`/usage`, the shared core browser) |
 //! | [`components`] | reusable view components |
+//! | [`dashboard`] | the dashboard (`/dashboard`, the shared core overview) |
 //! | [`api`] | JSON + static routes |
 //! | [`style`] | the responsive stylesheet |
 //! | [`theme`] | the core's 43 colour themes as CSS variables |
@@ -24,6 +25,7 @@
 pub mod api;
 pub mod app;
 pub mod components;
+pub mod dashboard;
 pub mod pages;
 pub mod state;
 pub mod style;
