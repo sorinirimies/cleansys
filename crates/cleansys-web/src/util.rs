@@ -55,6 +55,16 @@ pub fn size_class(bytes: u64) -> &'static str {
     }
 }
 
+/// Percentage of `part` in `whole`, 0..=100 (0 when `whole` is 0). Computed in u128 so
+/// `part * 100` never saturates for huge sizes.
+pub fn percent(part: u64, whole: u64) -> u64 {
+    let p = (u128::from(part) * 100)
+        .checked_div(u128::from(whole))
+        .unwrap_or(0)
+        .min(100);
+    u64::try_from(p).unwrap_or(100)
+}
+
 pub fn fmt(bytes: u64) -> String {
     cleansys_core::format_size(bytes)
 }
@@ -72,6 +82,19 @@ pub(crate) fn item_class(selected: bool, scan_off: bool, selectable: bool) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_is_bounded_safe_on_zero_and_never_saturates() {
+        assert_eq!(percent(1, 0), 0);
+        assert_eq!(percent(50, 200), 25);
+        assert_eq!(percent(300, 200), 100);
+        assert_eq!(
+            percent(u64::MAX, u64::MAX),
+            100,
+            "regression: saturated to 1%"
+        );
+        assert_eq!(percent(u64::MAX / 2, u64::MAX), 49);
+    }
 
     #[test]
     fn pct_encodes_reserved_and_unicode() {

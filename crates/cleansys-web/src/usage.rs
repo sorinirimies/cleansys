@@ -63,7 +63,7 @@ fn view_of(b: &cleansys_core::engine::usage::Browser) -> UsageView {
                     |n| n.to_string_lossy().into_owned(),
                 ),
                 bytes: c.bytes,
-                pct: c.bytes.saturating_mul(100) / total,
+                pct: crate::util::percent(c.bytes, total),
                 is_dir: c.is_dir,
             })
             .collect(),

@@ -13,16 +13,8 @@ use topcoat::{
 use crate::{
     components::{document, spinner},
     state::Shared,
-    util::fmt,
+    util::{fmt, percent as pct},
 };
-
-/// Percentage of `part` in `whole`, 0..=100.
-fn pct(part: u64, whole: u64) -> u64 {
-    (part.saturating_mul(100))
-        .checked_div(whole)
-        .unwrap_or(0)
-        .min(100)
-}
 
 #[page("/dashboard")]
 async fn dashboard(cx: &Cx) -> Result<impl View> {
@@ -86,15 +78,4 @@ async fn dashboard(cx: &Cx) -> Result<impl View> {
             </div>
         )
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn pct_is_bounded_and_safe_on_zero() {
-        assert_eq!(super::pct(1, 0), 0);
-        assert_eq!(super::pct(50, 200), 25);
-        assert_eq!(super::pct(300, 200), 100);
-        assert_eq!(super::pct(u64::MAX, u64::MAX), 100);
-    }
 }
