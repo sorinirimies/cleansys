@@ -100,6 +100,12 @@ pub enum Focus {
     Activity,
 }
 
+/// What a background preview delivers: each cleaner's name and result (or why it failed).
+type PreviewResults = Vec<(
+    String,
+    std::result::Result<cleansys_core::CleaningResult, String>,
+)>;
+
 #[derive(Debug)]
 pub struct App {
     pub categories: Vec<CleanerCategory>,
@@ -191,6 +197,10 @@ pub struct App {
     pub preview_open: bool,
     /// Results of the most recent preview run: `(cleaner_name, result)`.
     pub preview_results: Vec<(String, cleansys_core::CleaningResult)>,
+    /// A preview is being measured in the background (results land in `preview_results`).
+    pub previewing: bool,
+    /// Where the background preview delivers its results.
+    preview_rx: Option<std::sync::mpsc::Receiver<PreviewResults>>,
     /// Whether the "needs Administrator" notice is shown (Windows only;
     /// there is no interactive sudo-password flow there).
     pub needs_admin_notice: bool,
@@ -198,12 +208,8 @@ pub struct App {
     pub pending_run_selection: Vec<PendingOperation>,
     /// Background scan results (sizes per cleaner/category).
     pub board: cleansys_core::ScanBoard,
-    /// Channel delivering background scan results (drained by [`App::poll_scan`]).
-    pub scan_rx: Option<std::sync::mpsc::Receiver<(usize, usize, cleansys_core::ScanInfo)>>,
-    /// Stops the running scan (a clean started, or a setting changed).
-    pub scan_handle: Option<cleansys_core::ScanHandle>,
-    /// Single-cleaner measurements started by switching scanning back on.
-    pub extra_scans: Vec<cleansys_core::ScanJob>,
+    /// The running scan and single-cleaner measurements (drained by [`App::poll_scan`]).
+    pub scan_jobs: cleansys_core::ScanJobs,
     /// Ids of cleaners the user opted out of scanning (saved in the settings).
     pub disabled_cleaners: Vec<String>,
     /// Hide cleaners that were scanned and have nothing to clean.
@@ -311,12 +317,12 @@ impl App {
             awaiting_run_confirmation: false,
             preview_open: false,
             preview_results: Vec::new(),
+            previewing: false,
+            preview_rx: None,
             needs_admin_notice: false,
             pending_run_selection: Vec::new(),
             board: cleansys_core::ScanBoard::default(),
-            scan_rx: None,
-            scan_handle: None,
-            extra_scans: Vec::new(),
+            scan_jobs: cleansys_core::ScanJobs::default(),
             disabled_cleaners: Vec::new(),
             hide_empty: true,
             detect_apps: true,
@@ -366,20 +372,12 @@ impl App {
 
     /// Start the scan without clearing the last clean's result (used right after a clean).
     fn begin_scan(&mut self) {
-        self.stop_scan();
         self.collapse_details();
-        cleansys_core::scope::set_all_selected(&mut self.categories, false, true);
-        self.board = cleansys_core::ScanBoard::new(&self.categories);
-        let off = cleansys_core::disabled_positions(&self.categories, &self.disabled_cleaners);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let handle = cleansys_core::spawn_scan_filtered(
-            &self.categories,
-            |ci, ii, _| !off.contains(&(ci, ii)),
-            move |ci, ii, info| tx.send((ci, ii, info)).is_ok(),
+        self.scan_jobs.begin(
+            &mut self.board,
+            &mut self.categories,
+            &self.disabled_cleaners,
         );
-        self.board.start_with(handle.total, off);
-        self.scan_handle = Some(handle);
-        self.scan_rx = Some(rx);
     }
 
     /// The category the highlighted cleaner belongs to (or the open category).
@@ -432,56 +430,19 @@ impl App {
     /// Switch scanning on/off for `cleaners` without a new scan: switched-off ones drop
     /// their size and move to the end of the list; switched-on ones are measured alone.
     fn apply_scan_switch(&mut self, cleaners: &[(usize, usize)], on: bool) {
-        if !on {
-            for &(c, i) in cleaners {
-                if let Some(item) = self
-                    .categories
-                    .get_mut(c)
-                    .and_then(|cat| cat.items.get_mut(i))
-                {
-                    item.selected = false;
-                }
-            }
-            if self.expanded.is_some_and(|e| cleaners.contains(&e)) {
-                self.collapse_details();
-            }
-            if self.board.switch_off(cleaners) > 0 && !self.board.is_scanning() {
-                // That was the last cleaner the scan waited for.
-                self.scan_rx = None;
-                self.scan_handle = None;
-            }
-            return;
+        if !on && self.expanded.is_some_and(|e| cleaners.contains(&e)) {
+            self.collapse_details();
         }
-        let todo = self.board.switch_on(cleaners);
-        if todo.is_empty() || self.is_running {
-            return; // a clean is running: everything is measured again when it ends
-        }
-        self.measure_alone(&todo);
-    }
-
-    /// Measure just these cleaners (switched back on) next to any running scan.
-    fn measure_alone(&mut self, cleaners: &[(usize, usize)]) {
-        let want: std::collections::HashSet<(usize, usize)> = cleaners.iter().copied().collect();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let handle = cleansys_core::spawn_scan_filtered(
-            &self.categories,
-            |ci, ii, _| want.contains(&(ci, ii)),
-            move |ci, ii, info| tx.send((ci, ii, info)).is_ok(),
-        );
-        self.extra_scans.push((handle, rx));
+        // While a clean runs, everything is measured again when it ends.
+        let measure = !self.is_running;
+        self.scan_jobs
+            .switch(&mut self.board, &mut self.categories, cleaners, on, measure);
     }
 
     /// Stop the running scan (if any) and keep what it measured so far, so a clean can
     /// start right away without waiting for the slow cleaners.
     pub fn stop_scan(&mut self) {
-        if let Some(h) = self.scan_handle.take() {
-            h.cancel();
-        }
-        self.scan_rx = None;
-        for (h, _) in self.extra_scans.drain(..) {
-            h.cancel();
-        }
-        self.board.cancel();
+        self.scan_jobs.stop(&mut self.board);
     }
 
     /// Opt the highlighted cleaner in or out of scanning, remember it and re-measure.
@@ -517,43 +478,14 @@ impl App {
     /// anything changed.
     pub fn poll_scan(&mut self) -> bool {
         let mut changed = false;
-        let mut finished = false;
         if let Some(u) = self.usage.as_mut() {
             changed |= u.poll();
         }
-        if let Some(rx) = &self.scan_rx {
-            while let Ok((ci, ii, info)) = rx.try_recv() {
-                finished |= self.board.record_synced(&self.categories, ci, ii, info);
-                changed = true;
-            }
-        }
-        if finished {
-            self.scan_rx = None;
-            self.scan_handle = None;
+        let drained = self.scan_jobs.drain(&mut self.board, &self.categories);
+        changed |= drained.changed;
+        if drained.finished {
             self.ensure_category_visible();
         }
-        // Cleaners switched back on, measured one by one.
-        let mut still = Vec::new();
-        for (h, rx) in std::mem::take(&mut self.extra_scans) {
-            let mut done = false;
-            loop {
-                match rx.try_recv() {
-                    Ok((ci, ii, info)) => {
-                        self.board.record_synced(&self.categories, ci, ii, info);
-                        changed = true;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        done = true;
-                        break;
-                    }
-                }
-            }
-            if !done {
-                still.push((h, rx));
-            }
-        }
-        self.extra_scans = still;
         changed
     }
 
@@ -751,14 +683,18 @@ impl App {
     }
 
     /// Re-read the OS appearance (throttled) while following the system.
-    pub fn refresh_system_theme(&mut self) {
-        if !self.follow_system || self.last_system_check.elapsed().as_secs() < 3 {
-            return;
+    /// Follow an OS light/dark switch. Returns `true` when the theme changed. Cheap: the
+    /// OS is asked off the UI thread (see `cleansys_core::system_dark_cached`).
+    pub fn refresh_system_theme(&mut self) -> bool {
+        if !self.follow_system || self.last_system_check.elapsed().as_secs() < 1 {
+            return false;
         }
         self.last_system_check = Instant::now();
+        let before = self.theme_index;
         self.apply_theme_index(crate::theme::index_of_core(
             cleansys_core::current_system_theme_index(),
         ));
+        self.theme_index != before
     }
 
     /// Persist the theme choice (no-op unless [`App::persist`]).
@@ -1271,11 +1207,11 @@ impl App {
         self.pending_run_selection.clear();
     }
 
-    /// Preview (dry-run) every selected cleaner synchronously: measures real
-    /// sizes/paths without deleting anything or invoking any mutating
-    /// external command, and shows the results in an overlay.
+    /// Preview (dry-run) every selected cleaner in the background, side by side:
+    /// measures real sizes/paths without deleting anything or invoking any mutating
+    /// external command. The overlay opens when every result is in ([`Self::poll_preview`]).
     pub fn run_preview(&mut self) {
-        if self.is_running {
+        if self.is_running || self.previewing {
             return;
         }
 
@@ -1295,16 +1231,48 @@ impl App {
         }
 
         self.preview_results.clear();
+        self.previewing = true;
+        self.set_notice(format!(
+            "Previewing {} cleaner{}… (deletes nothing)",
+            selected.len(),
+            if selected.len() == 1 { "" } else { "s" }
+        ));
         // Paths unticked in the details view are left out of the preview too.
-        cleansys_core::engine::skip::set_skipped(self.board.skipped_paths());
-        for (name, function) in selected {
-            match function(cleansys_core::RunOptions::preview().with_skips()) {
+        let skipped = self.board.skipped_paths();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            cleansys_core::engine::skip::set_skipped(skipped);
+            let out = cleansys_core::engine::headless::preview_parallel(
+                selected,
+                cleansys_core::RunOptions::preview().with_skips(),
+            );
+            cleansys_core::engine::skip::clear_skipped();
+            let _ = tx.send(out);
+        });
+        self.preview_rx = Some(rx);
+    }
+
+    /// Pick up a finished preview and open its overlay. `true` if anything changed.
+    pub fn poll_preview(&mut self) -> bool {
+        let Some(rx) = &self.preview_rx else {
+            return false;
+        };
+        let out = match rx.try_recv() {
+            Ok(out) => out,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Vec::new(),
+        };
+        self.preview_rx = None;
+        self.previewing = false;
+        self.notice = None;
+        for (name, r) in out {
+            match r {
                 Ok(result) => self.preview_results.push((name, result)),
                 Err(e) => self.log(format!("! Preview failed for {name}: {e}")),
             }
         }
-        cleansys_core::engine::skip::clear_skipped();
         self.preview_open = true;
+        true
     }
 
     /// Tick exactly the recommended cleaners (safe, user-land unless root).
@@ -1808,14 +1776,39 @@ impl App {
     }
 
     /// Advance the spinner animation (called every frame).
-    pub fn update_animation(&mut self) {
-        self.refresh_system_theme();
+    /// Advance the animations (call every tick). Returns `true` when the screen must be
+    /// drawn again: the theme followed the OS, or something on it moves. An idle screen
+    /// is not redrawn ten times a second for nothing.
+    pub fn update_animation(&mut self) -> bool {
+        let theme_changed = self.refresh_system_theme();
         let now = Instant::now();
         if now.duration_since(self.last_frame_time).as_millis() > 100 {
             self.animation_frame = (self.animation_frame + 1) % 10;
             self.anim_tick = self.anim_tick.wrapping_add(1);
             self.last_frame_time = now;
         }
+        // The "scan off" marker pulses one step every 6 ticks.
+        theme_changed
+            || self.is_busy()
+            || (self.anim_tick.is_multiple_of(6) && self.any_category_off())
+    }
+
+    /// Spinners and progress bars are on screen: a clean, a preview, a scan or a disk
+    /// usage measurement is running.
+    pub fn is_busy(&self) -> bool {
+        self.is_running
+            || self.previewing
+            || self.board.is_scanning()
+            || !self.scan_jobs.is_idle()
+            || self
+                .usage
+                .as_ref()
+                .is_some_and(crate::usage_view::UsageView::loading)
+    }
+
+    /// Some category has scanning switched off (its marker pulses).
+    fn any_category_off(&self) -> bool {
+        (0..self.categories.len()).any(|c| self.board.category_off(&self.categories, c))
     }
 
     /// Actually start execution of the given selected cleaners: prompts for
@@ -2321,7 +2314,7 @@ impl App {
                     self.toggle_confirmation_mode();
                 }
             }
-            // Dismiss the run summary / cancel a clean / clear the filter
+            // Dismiss the run summary / cancel a clean / clear the filter / stop the scan
             (KeyCode::Esc, _) => {
                 if self.show_help {
                     self.show_help = false;
@@ -2333,6 +2326,9 @@ impl App {
                     self.dismiss_summary();
                 } else if !self.filter.is_empty() {
                     self.clear_filter();
+                } else if self.board.is_scanning() {
+                    self.stop_scan();
+                    self.set_notice("Scan stopped — the sizes found so far stay (S scans again)");
                 }
             }
             // Select / deselect in this category or everywhere

@@ -4,13 +4,10 @@
 //! Everything here is plain Rust (no web framework), so it is unit-tested directly.
 //! The web layer only takes cheap [`Snapshot`]s of it while rendering.
 
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cleansys_core::engine::headless::{self, Job, Outcome, OutcomeStatus};
-use cleansys_core::{
-    CleanerCategory, Risk, RunOptions, ScanBoard, ScanInfo, check_root, spawn_scan_filtered,
-};
+use cleansys_core::{CleanerCategory, Risk, RunOptions, ScanBoard, ScanInfo, check_root};
 
 /// Where a clean run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,7 +58,8 @@ pub struct ItemView {
     pub risk: Risk,
     pub requires_root: bool,
     pub selected: bool,
-    pub scan: Option<ScanInfo>,
+    /// Shared with the board: a snapshot copies a pointer, not the entry list.
+    pub scan: Option<Arc<ScanInfo>>,
     /// The user opted this cleaner out of scanning.
     pub scan_off: bool,
     /// Can this cleaner be ticked here (root cleaners need a root server)?
@@ -156,11 +154,9 @@ const AUTH_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
 pub struct Inner {
     categories: Vec<CleanerCategory>,
     board: ScanBoard,
-    scan_rx: Option<Receiver<(usize, usize, ScanInfo)>>,
-    /// Stops the running scan (a clean started, or a setting changed).
-    scan_handle: Option<cleansys_core::ScanHandle>,
-    /// Single-cleaner measurements started by switching scanning back on.
-    extra_scans: Vec<cleansys_core::ScanJob>,
+    /// The running scan (stopped when a clean starts or a setting changes) and the
+    /// single-cleaner measurements started by switching scanning back on.
+    scans: cleansys_core::ScanJobs,
     /// Ids of cleaners the user opted out of scanning (saved in the settings).
     disabled: Vec<String>,
     run: RunState,
@@ -199,9 +195,7 @@ impl Shared {
         Shared(Arc::new(Mutex::new(Inner {
             categories,
             board,
-            scan_rx: None,
-            extra_scans: Vec::new(),
-            scan_handle: None,
+            scans: cleansys_core::ScanJobs::default(),
             disabled: Vec::new(),
             run: RunState::default(),
             is_root: check_root(),
@@ -422,48 +416,21 @@ impl Shared {
         start_scan_locked(&mut g);
     }
 
+    /// Stop measuring; the sizes found so far stay (the scan is marked interrupted).
+    pub fn stop_scan(&self) {
+        stop_scan_locked(&mut self.lock());
+    }
+
     /// Drain finished scan results. Call on every request.
     pub fn poll(&self) {
         let mut g = self.lock();
         let Inner {
             board,
-            scan_rx,
-            scan_handle,
+            scans,
             categories,
             ..
         } = &mut *g;
-        let mut finished = false;
-        if let Some(rx) = scan_rx.as_ref() {
-            while let Ok((c, i, info)) = rx.try_recv() {
-                finished |= board.record_synced(categories, c, i, info);
-            }
-        }
-        if finished {
-            *scan_rx = None;
-            *scan_handle = None;
-        }
-        // Cleaners switched back on, measured one by one.
-        let mut still = Vec::new();
-        let g = &mut *g;
-        for (h, rx) in std::mem::take(&mut g.extra_scans) {
-            let mut done = false;
-            loop {
-                match rx.try_recv() {
-                    Ok((c, i, info)) => {
-                        g.board.record_synced(&g.categories, c, i, info);
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        done = true;
-                        break;
-                    }
-                }
-            }
-            if !done {
-                still.push((h, rx));
-            }
-        }
-        g.extra_scans = still;
+        scans.drain(board, categories);
     }
 
     // ── selection ──────────────────────────────────────────────────
@@ -524,8 +491,10 @@ impl Shared {
 
     pub fn snapshot(&self) -> Snapshot {
         let g = self.lock();
-        let mut categories = Vec::new();
-        let mut items = Vec::new();
+        let disabled: std::collections::HashSet<&str> =
+            g.disabled.iter().map(String::as_str).collect();
+        let mut categories = Vec::with_capacity(g.categories.len());
+        let mut items = Vec::with_capacity(g.categories.iter().map(|c| c.items.len()).sum());
         for (ci, c) in g.categories.iter().enumerate() {
             categories.push(CatView {
                 index: ci,
@@ -535,7 +504,8 @@ impl Shared {
                 bytes: g.board.category_bytes_when_done(ci),
                 ticked: c.items.iter().filter(|i| i.selected).count(),
                 visible: true,
-                scan_off: !c.items.is_empty() && c.items.iter().all(|i| g.disabled.contains(&i.id)),
+                scan_off: !c.items.is_empty()
+                    && c.items.iter().all(|i| disabled.contains(i.id.as_str())),
             });
             for (ii, it) in c.items.iter().enumerate() {
                 items.push(ItemView {
@@ -547,8 +517,8 @@ impl Shared {
                     risk: it.risk,
                     requires_root: it.requires_root,
                     selected: it.selected,
-                    scan: g.board.get(ci, ii).cloned(),
-                    scan_off: g.disabled.contains(&it.id),
+                    scan: g.board.get_shared(ci, ii),
+                    scan_off: disabled.contains(it.id.as_str()),
                     entry_on: g.board.get(ci, ii).map_or_default(|s| {
                         s.entries
                             .iter()
@@ -777,60 +747,34 @@ fn jobs_locked(g: &Inner, include_root: bool) -> Vec<Job> {
 }
 
 /// Switch scanning on/off for `cleaners` without a new scan: switched-off ones drop
-/// their size and sort last; switched-on ones are measured on their own.
+/// their size and sort last; switched-on ones are measured on their own (after the
+/// clean, when one is running).
 fn switch_scan_locked(g: &mut Inner, cleaners: &[(usize, usize)], on: bool) {
-    if !on {
-        for &(c, i) in cleaners {
-            if let Some(it) = g.categories.get_mut(c).and_then(|cat| cat.items.get_mut(i)) {
-                it.selected = false;
-            }
-        }
-        if g.board.switch_off(cleaners) > 0 && !g.board.is_scanning() {
-            g.scan_rx = None;
-            g.scan_handle = None;
-        }
-        return;
-    }
-    let todo = g.board.switch_on(cleaners);
-    if todo.is_empty() || g.run.phase == Phase::Running {
-        return; // a clean is running: everything is measured again when it ends
-    }
-    let want: std::collections::HashSet<(usize, usize)> = todo.into_iter().collect();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let handle = spawn_scan_filtered(
-        &g.categories,
-        |ci, ii, _| want.contains(&(ci, ii)),
-        move |ci, ii, info| tx.send((ci, ii, info)).is_ok(),
-    );
-    g.extra_scans.push((handle, rx));
+    let measure = g.run.phase != Phase::Running;
+    let Inner {
+        board,
+        scans,
+        categories,
+        ..
+    } = g;
+    scans.switch(board, categories, cleaners, on, measure);
 }
 
 fn stop_scan_locked(g: &mut Inner) {
-    if let Some(h) = g.scan_handle.take() {
-        h.cancel();
-    }
-    g.scan_rx = None;
-    for (h, _) in g.extra_scans.drain(..) {
-        h.cancel();
-    }
-    g.board.cancel();
+    let Inner { board, scans, .. } = g;
+    scans.stop(board);
 }
 
 /// Every scan starts with nothing ticked, so the user picks from the fresh sizes.
 fn start_scan_locked(g: &mut Inner) {
-    stop_scan_locked(g);
-    cleansys_core::scope::set_all_selected(&mut g.categories, false, true);
-    g.board = ScanBoard::new(&g.categories);
-    let off = cleansys_core::disabled_positions(&g.categories, &g.disabled);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let handle = spawn_scan_filtered(
-        &g.categories,
-        |ci, ii, _| !off.contains(&(ci, ii)),
-        move |ci, ii, info| tx.send((ci, ii, info)).is_ok(),
-    );
-    g.board.start_with(handle.total, off);
-    g.scan_handle = Some(handle);
-    g.scan_rx = Some(rx);
+    let Inner {
+        board,
+        scans,
+        categories,
+        disabled,
+        ..
+    } = g;
+    scans.begin(board, categories, disabled);
 }
 
 #[cfg(test)]
@@ -1000,6 +944,41 @@ mod tests {
         assert_eq!(snap.selected_count, 0, "ticks are cleared after a run");
         s.clear_run();
         assert_eq!(s.snapshot().run.phase, Phase::Idle);
+    }
+
+    #[test]
+    fn stop_scan_ends_the_scan_and_keeps_the_board() {
+        let s = shared();
+        s.start_scan();
+        assert!(s.snapshot().scanning);
+        s.stop_scan();
+        s.poll();
+        let snap = s.snapshot();
+        assert!(!snap.scanning, "stopped");
+        assert!(!snap.complete, "a stopped scan is not a finished one");
+        // Stopping again (nothing running) is harmless, and a new scan still works.
+        s.stop_scan();
+        s.start_scan();
+        assert!(s.snapshot().scanning);
+    }
+
+    #[test]
+    fn snapshots_share_scan_results_instead_of_copying_them() {
+        let s = shared();
+        s.start_scan();
+        wait_scan(&s);
+        let (a, b) = (s.snapshot(), s.snapshot());
+        let pa = a
+            .items
+            .iter()
+            .find_map(|i| i.scan.clone())
+            .expect("a measured cleaner");
+        let pb = b
+            .items
+            .iter()
+            .find_map(|i| i.scan.clone())
+            .expect("a measured cleaner");
+        assert!(Arc::ptr_eq(&pa, &pb), "two snapshots point at one result");
     }
 
     #[test]

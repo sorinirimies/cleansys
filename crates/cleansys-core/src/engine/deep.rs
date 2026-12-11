@@ -295,14 +295,22 @@ pub fn find_duplicates(q: &Query, cfg: &EngineConfig) -> Vec<(PathBuf, u64)> {
             }
             let mut dups = Vec::new();
             for same_head in by_head.into_values().filter(|v| v.len() > 1) {
-                let mut by_full: HashMap<u64, Vec<&PathBuf>> = HashMap::new();
-                for p in same_head {
-                    if let Some(h) = hash_file(p, None) {
-                        by_full.entry(h).or_default().push(p);
+                // A pair (the usual case) is compared byte for byte below anyway: hashing
+                // both whole first would read each file twice for nothing.
+                let candidates: Vec<Vec<&PathBuf>> = if same_head.len() == 2 {
+                    vec![same_head]
+                } else {
+                    let mut by_full: HashMap<u64, Vec<&PathBuf>> = HashMap::new();
+                    for p in same_head {
+                        if let Some(h) = hash_file(p, None) {
+                            by_full.entry(h).or_default().push(p);
+                        }
                     }
-                }
-                for mut twins in by_full.into_values().filter(|v| v.len() > 1) {
-                    twins.sort_by_key(|p| {
+                    by_full.into_values().collect()
+                };
+                for mut twins in candidates.into_iter().filter(|v| v.len() > 1) {
+                    // One `stat` per file, not one per comparison.
+                    twins.sort_by_cached_key(|p| {
                         (
                             fs::metadata(p).and_then(|m| m.modified()).ok(),
                             p.as_os_str().len(),
@@ -534,6 +542,32 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["copy.bin", "copy2.bin"]);
+    }
+
+    #[test]
+    fn a_pair_with_the_same_start_is_only_a_duplicate_when_every_byte_matches() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        // Same size and the same first 64 KiB: only the tail tells them apart.
+        let same = vec![b'z'; 200_000];
+        let mut tail = same.clone();
+        tail[199_999] = b'q';
+        fs::create_dir_all(r.join("p")).unwrap();
+        fs::write(r.join("p/one.bin"), &same).unwrap();
+        fs::write(r.join("p/two.bin"), &tail).unwrap();
+        assert!(
+            find_duplicates(&query(r), &EngineConfig::default()).is_empty(),
+            "a near twin is never offered"
+        );
+        // A real twin of a different size is found (and only the newer copy is offered).
+        let other = vec![b'w'; 150_000];
+        fs::write(r.join("p/old.bin"), &other).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(r.join("p/new.bin"), &other).unwrap();
+        let hits = find_duplicates(&query(r), &EngineConfig::default());
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].0.ends_with("new.bin"));
+        assert_eq!(hits[0].1, 150_000);
     }
 
     #[test]

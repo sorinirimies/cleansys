@@ -353,6 +353,9 @@ pub(crate) async fn action_bar(
                     <button name="op" value="recommended" title="Tick only the safe, user-land cleaners that have something to free"><span class="ico">"✨"</span><span class="lbl">"✨ Recommended"</span></button>
                     <button name="op" value="none" title="Untick everything"><span class="ico">"☐"</span><span class="lbl">"Select none"</span></button>
                     <button name="op" value="rescan" title="Measure what every cleaner can free again (shortcut: Shift+R)"><span class="ico">"⟳"</span><span class="lbl">"⟳ Scan"</span></button>
+                    if snap.scanning {
+                        <button name="op" value="stop" title="Stop measuring; the sizes found so far stay"><span class="ico">"■"</span><span class="lbl">"■ Stop scan"</span></button>
+                    }
                 </form>
                 <form method="post" action="/min-age" class="age" title="Project build output (target/, node_modules, …) is only offered when its project was untouched this long">
                     <input type="hidden" name="back" value=(back.clone())>

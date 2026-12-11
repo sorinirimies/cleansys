@@ -332,35 +332,31 @@ fn run_tui() -> Result<()> {
         tick_rate: std::time::Duration::from_millis(100),
     });
 
+    // Draw only when something changed: a key, a resize, new results, or an animation
+    // frame. Redrawing an idle screen on every tick only burns CPU.
+    let mut dirty = true;
     let result = loop {
-        // Draw UI
-        if let Err(e) = terminal.draw(|f| ui(f, &mut app)) {
+        if dirty && let Err(e) = terminal.draw(|f| ui(f, &mut app)) {
             break Err(e.into());
         }
 
-        // Handle events
         match events.next() {
             Ok(Event::Input(key)) => match app.handle_key(key) {
-                Ok(should_quit) => {
-                    if should_quit {
-                        break Ok(());
-                    }
-                }
+                Ok(true) => break Ok(()),
+                Ok(false) => dirty = true,
                 Err(e) => break Err(e),
             },
             Ok(Event::Tick) => {
-                app.update_animation();
-                // Progress of a running clean and of the background scan.
-                app.poll_run();
-                app.poll_scan();
+                // Progress of a running clean, the background scan and a preview.
+                let moving = app.update_animation();
+                let run = app.poll_run();
+                let scan = app.poll_scan();
+                let preview = app.poll_preview();
+                dirty = moving || run || scan || preview;
             }
             Ok(Event::Resize(width, height)) => {
-                // Handle terminal resize
                 app.handle_resize(width, height);
-                // Force immediate redraw on resize
-                if let Err(e) = terminal.draw(|f| ui(f, &mut app)) {
-                    break Err(e.into());
-                }
+                dirty = true;
             }
             Err(e) => break Err(e),
         }

@@ -218,6 +218,27 @@ fn request_run_with_root_item_and_no_root_needs_elevation() {
     }
 }
 
+/// The preview runs in the background: wait until its overlay opens.
+fn wait_preview(app: &mut App) {
+    for _ in 0..1000 {
+        if app.poll_preview() || !app.previewing {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the preview never finished");
+}
+
+#[test]
+fn a_second_preview_request_while_one_runs_is_ignored() {
+    let mut app = app_with_categories();
+    app.categories[0].items[0].selected = true;
+    app.run_preview();
+    app.run_preview();
+    wait_preview(&mut app);
+    assert_eq!(app.preview_results.len(), 1, "one preview, not two");
+}
+
 #[test]
 fn run_preview_with_nothing_selected_shows_a_notice() {
     let mut app = app_with_categories();
@@ -236,8 +257,19 @@ fn run_preview_with_selection_populates_results_and_opens_overlay() {
     app.categories[0].items[0].selected = true;
 
     app.run_preview();
+    assert!(
+        app.previewing && !app.preview_open,
+        "measured in the background"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Previewing 1 cleaner")),
+        "the user sees that it is working"
+    );
+    wait_preview(&mut app);
 
-    assert!(app.preview_open);
+    assert!(app.preview_open && !app.previewing);
     assert_eq!(app.preview_results.len(), 1);
     // Preview must never mark items as running/pending or start a real run.
     assert!(!app.is_running);
@@ -249,6 +281,7 @@ fn close_preview_clears_state() {
     let mut app = app_with_categories();
     app.categories[0].items[0].selected = true;
     app.run_preview();
+    wait_preview(&mut app);
 
     app.close_preview();
 
@@ -1203,14 +1236,14 @@ fn starting_a_clean_stops_the_running_scan_without_waiting_for_it() {
     let mut app = app_with_two_categories();
     app.persist = false;
     app.start_scan();
-    assert!(app.board.is_scanning() && app.scan_handle.is_some());
+    assert!(app.board.is_scanning() && app.scan_jobs.main_running());
     let item = &app.categories[0].items[0];
     let op = (0, 0, item.name.clone(), item.function.clone(), false);
     app.start_operations_for_tests(&[op]);
     assert!(app.is_running);
     // The scan is stopped, its channel is gone, and the board says it was cut short.
     assert!(!app.board.is_scanning() && app.board.was_interrupted());
-    assert!(app.scan_rx.is_none() && app.scan_handle.is_none());
+    assert!(app.scan_jobs.is_idle());
 }
 
 #[test]
@@ -1440,10 +1473,7 @@ fn switching_a_cleaner_off_does_not_rescan_and_moves_it_to_the_bottom() {
     app.item_list_state.select(Some(0));
     press(&mut app, 'x');
     assert!(app.board.complete(), "no new scan started");
-    assert!(
-        app.scan_handle.is_none() && app.scan_rx.is_none(),
-        "no scan running"
-    );
+    assert!(!app.scan_jobs.main_running(), "no scan running");
     let after = app.view_items();
     let last = after.last().unwrap();
     assert_eq!(
@@ -1472,7 +1502,7 @@ fn switching_a_cleaner_back_on_measures_only_it() {
     assert!(!app.board.is_off(ci, ii));
     assert!(app.board.complete(), "the finished scan is not restarted");
     assert_eq!(
-        app.extra_scans.len(),
+        app.scan_jobs.extra_count(),
         1,
         "one measurement just for this cleaner"
     );
@@ -1550,5 +1580,73 @@ fn shift_x_parks_the_category_at_the_end_of_its_section_and_the_cursor_follows()
             "Packages"
         ]
     );
-    assert!(!app.extra_scans.is_empty());
+    assert!(app.scan_jobs.extra_count() > 0);
+}
+
+#[test]
+fn esc_stops_a_running_scan_and_keeps_what_it_found() {
+    let mut app = app_with_two_categories();
+    app.persist = false;
+    app.start_scan();
+    assert!(app.board.is_scanning());
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.board.is_scanning(), "Esc stops the scan");
+    assert!(
+        app.board.was_interrupted(),
+        "and the board says it was cut short"
+    );
+    assert!(app.scan_jobs.is_idle());
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Scan stopped")),
+        "the user is told"
+    );
+    // A second Esc with nothing to stop is harmless.
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.board.is_scanning());
+}
+
+#[test]
+fn esc_clears_the_filter_before_it_stops_the_scan() {
+    let mut app = app_with_two_categories();
+    app.persist = false;
+    app.start_scan();
+    app.filter = "trash".into();
+    key(&mut app, KeyCode::Esc);
+    assert!(app.filter.is_empty());
+    assert!(
+        app.board.is_scanning(),
+        "the first Esc only clears the filter"
+    );
+}
+
+#[test]
+fn an_idle_screen_asks_for_no_redraw_but_a_scan_does() {
+    let mut app = app_with_two_categories();
+    app.persist = false;
+    app.follow_system = false;
+    assert!(!app.is_busy());
+    assert!(!app.update_animation(), "nothing moves: no redraw");
+    app.start_scan();
+    assert!(app.is_busy());
+    assert!(app.update_animation(), "the scan spinner moves");
+    app.stop_scan();
+    assert!(!app.is_busy());
+}
+
+#[test]
+fn a_parked_category_pulses_now_and_then_not_every_tick() {
+    let mut app = app_with_two_categories();
+    app.persist = false;
+    app.follow_system = false;
+    let all: Vec<(usize, usize)> = (0..app.categories[0].items.len()).map(|i| (0, i)).collect();
+    app.board.switch_off(&all);
+    let mut redraws = 0;
+    for _ in 0..12 {
+        std::thread::sleep(std::time::Duration::from_millis(105));
+        redraws += usize::from(app.update_animation());
+    }
+    assert!(redraws >= 1, "the marker pulses");
+    assert!(redraws <= 4, "but only every few ticks ({redraws} of 12)");
 }

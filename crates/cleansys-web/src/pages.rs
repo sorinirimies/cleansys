@@ -291,6 +291,7 @@ async fn select(cx: &Cx, Form(f): Form<SelectForm>) -> Result<SeeOther> {
         }
         "none" => st.select_none(),
         "rescan" => st.start_scan(),
+        "stop" => st.stop_scan(),
         "cat_all" => st.set_category(f.cat.unwrap_or(0), true),
         "cat_none" => st.set_category(f.cat.unwrap_or(0), false),
         _ => {}

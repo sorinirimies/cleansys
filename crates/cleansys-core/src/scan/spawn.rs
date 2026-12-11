@@ -84,6 +84,11 @@ pub fn disabled_positions(
     categories: &[CleanerCategory],
     disabled: &[String],
 ) -> HashSet<(usize, usize)> {
+    if disabled.is_empty() {
+        return HashSet::new();
+    }
+    // A set: the default-off categories alone list a few hundred ids.
+    let disabled: HashSet<&str> = disabled.iter().map(String::as_str).collect();
     categories
         .iter()
         .enumerate()
@@ -91,7 +96,7 @@ pub fn disabled_positions(
             c.items
                 .iter()
                 .enumerate()
-                .filter(|(_, i)| disabled.contains(&i.id))
+                .filter(|(_, i)| disabled.contains(i.id.as_str()))
                 .map(move |(ii, _)| (ci, ii))
         })
         .collect()
@@ -289,8 +294,38 @@ pub(crate) fn load_scan_times() -> std::collections::HashMap<String, u64> {
         .unwrap_or_default()
 }
 
+/// Remember how long each cleaner took, **merged** into the saved times: a scan of a
+/// few cleaners (one switched back on, a preview of the ticked ones) must not wipe the
+/// history the next full scan orders its jobs by. Unit tests never write the real file.
 pub(crate) fn save_scan_times(times: &std::collections::HashMap<String, u64>) {
-    if let (Some(p), Ok(json)) = (scan_times_path(), serde_json::to_string(times)) {
+    if cfg!(test) || times.is_empty() {
+        return;
+    }
+    let Some(p) = scan_times_path() else { return };
+    let mut all = load_scan_times();
+    merge_scan_times(&mut all, times);
+    if let Ok(json) = serde_json::to_string(&all) {
         let _ = std::fs::write(p, json);
+    }
+}
+
+/// Newest time wins; the rest of the history stays.
+fn merge_scan_times(
+    into: &mut std::collections::HashMap<String, u64>,
+    new: &std::collections::HashMap<String, u64>,
+) {
+    into.extend(new.iter().map(|(k, v)| (k.clone(), *v)));
+}
+
+#[cfg(test)]
+mod times_tests {
+    #[test]
+    fn a_partial_scan_keeps_the_other_cleaners_times() {
+        let mut saved: std::collections::HashMap<String, u64> =
+            [("slow".to_string(), 900), ("fast".to_string(), 3)].into();
+        let new = [("fast".to_string(), 7)].into();
+        super::merge_scan_times(&mut saved, &new);
+        assert_eq!(saved.get("slow"), Some(&900), "history of the others stays");
+        assert_eq!(saved.get("fast"), Some(&7), "the newest time wins");
     }
 }

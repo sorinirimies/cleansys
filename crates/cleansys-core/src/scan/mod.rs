@@ -82,7 +82,8 @@ pub type ScanJob = (
 /// Scan results for every cleaner, shaped like the category list.
 #[derive(Debug, Clone, Default)]
 pub struct ScanBoard {
-    info: Vec<Vec<Option<ScanInfo>>>,
+    /// Results are shared (`Arc`) so copying them out for a page render is cheap.
+    info: Vec<Vec<Option<std::sync::Arc<ScanInfo>>>>,
     /// Scan jobs still running.
     pub pending: usize,
     /// Scan jobs started in the current scan.
@@ -108,7 +109,10 @@ pub enum EntryState {
 }
 
 mod board;
+mod jobs;
 mod spawn;
+
+pub use jobs::{Drained, ScanJobs};
 
 pub use spawn::{
     ScanHandle, disabled_positions, scan_off_badge, scan_off_count, scan_off_note, spawn_scan,

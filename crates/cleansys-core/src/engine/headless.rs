@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use super::running::AppRunning;
 use super::schedule::{LastRun, Schedule, Scope};
 use crate::Risk;
-use crate::cleaners::cleaned_item::{CleanerFn, RunOptions};
+use crate::cleaners::cleaned_item::{CleanerFn, CleaningResult, RunOptions};
 use crate::model::{CleanerCategory, ROOT_SUFFIX, load_categories};
 use crate::utils::{check_root, confirm, format_size, print_error, print_success, print_warning};
 
@@ -171,8 +171,9 @@ fn select_with(
     Ok(jobs)
 }
 
-fn run_one(job: &Job, opts: RunOptions) -> Outcome {
-    let mut out = Outcome {
+/// An empty, successful outcome for `job` (filled in by whoever ran it).
+fn run_one_skeleton(job: &Job) -> Outcome {
+    Outcome {
         id: job.id.clone(),
         name: job.name.clone(),
         category: job.category.clone(),
@@ -181,7 +182,11 @@ fn run_one(job: &Job, opts: RunOptions) -> Outcome {
         bytes: 0,
         items: Vec::new(),
         status: OutcomeStatus::Ok,
-    };
+    }
+}
+
+fn run_one(job: &Job, opts: RunOptions) -> Outcome {
+    let mut out = run_one_skeleton(job);
     // A cached sudo password (GUI/TUI/web prompt) lets root cleaners run via `sudo -S`.
     if job.requires_root
         && !opts.dry_run
@@ -239,9 +244,12 @@ pub fn execute(jobs: &[Job], opts: RunOptions) -> Vec<Outcome> {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     run_one(&jobs[i], opts)
                 }));
-                let Ok(r) = r else {
-                    return;
-                };
+                let r = r.unwrap_or_else(|_| {
+                    // Reported, not silently dropped: the list must account for every job.
+                    let mut out = run_one_skeleton(&jobs[i]);
+                    out.status = OutcomeStatus::Failed("the cleaner crashed".into());
+                    out
+                });
                 times
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -267,6 +275,28 @@ pub fn execute(jobs: &[Job], opts: RunOptions) -> Vec<Outcome> {
 }
 
 // ── presentation ──────────────────────────────────────────────────────
+
+/// Dry-run `cleaners` side by side on the shared scan pool; results come back in the
+/// order given. A failing or crashing cleaner gives `Err` with a short reason. Used by the
+/// TUI's preview so it neither blocks the screen nor runs one cleaner after another.
+pub fn preview_parallel(
+    cleaners: Vec<(String, CleanerFn)>,
+    opts: RunOptions,
+) -> Vec<(String, std::result::Result<CleaningResult, String>)> {
+    use rayon::prelude::*;
+    debug_assert!(opts.dry_run, "preview_parallel only previews");
+    crate::utils::scan_pool().install(|| {
+        cleaners
+            .into_par_iter()
+            .map(|(name, f)| {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(opts)))
+                    .map_err(|_| "the cleaner crashed".to_string())
+                    .and_then(|r| r.map_err(|e| format!("{e:#}")));
+                (name, r)
+            })
+            .collect()
+    })
+}
 
 fn risk_tag(r: Risk) -> &'static str {
     match r {
@@ -545,6 +575,60 @@ mod tests {
             requires_root: root,
             function: f,
         }
+    }
+
+    #[test]
+    fn preview_parallel_keeps_order_and_reports_errors_and_crashes() {
+        use crate::cleaners::cleaned_item::{CleanedItem, cleaner_fn};
+        let sized = |n: u64| {
+            cleaner_fn(move |o| {
+                assert!(o.dry_run, "a preview never runs for real");
+                let mut r = CleaningResult::new();
+                r.add_item(CleanedItem::file(format!("/p/{n}").into(), n, "t"));
+                Ok(r)
+            })
+        };
+        let out = preview_parallel(
+            vec![
+                ("one".into(), sized(1)),
+                ("bad".into(), cleaner_fn(|_| Err(anyhow::anyhow!("nope")))),
+                (
+                    "crash".into(),
+                    cleaner_fn(|_| -> anyhow::Result<CleaningResult> {
+                        panic!("test: crashes on purpose")
+                    }),
+                ),
+                ("two".into(), sized(2)),
+            ],
+            RunOptions::preview(),
+        );
+        let names: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["one", "bad", "crash", "two"], "given order");
+        assert_eq!(out[0].1.as_ref().map(|r| r.total_bytes), Ok(1));
+        assert!(matches!(&out[1].1, Err(m) if m.contains("nope")));
+        assert!(matches!(&out[2].1, Err(m) if m.contains("crashed")));
+        assert_eq!(out[3].1.as_ref().map(|r| r.total_bytes), Ok(2));
+    }
+
+    #[test]
+    fn a_crashing_cleaner_in_a_parallel_preview_is_reported_not_dropped() {
+        use crate::cleaners::cleaned_item::{CleaningResult, cleaner_fn};
+        let jobs = vec![
+            job("fine", false, cleaner_fn(|_| Ok(CleaningResult::new()))),
+            job(
+                "crash",
+                false,
+                cleaner_fn(|_| -> anyhow::Result<CleaningResult> {
+                    panic!("test: this cleaner crashes on purpose")
+                }),
+            ),
+        ];
+        let out = execute(&jobs, RunOptions::preview());
+        assert_eq!(out.len(), 2, "every job has an outcome");
+        let crash = out.iter().find(|o| o.id == "crash").expect("crash outcome");
+        assert!(matches!(&crash.status, OutcomeStatus::Failed(m) if m.contains("crashed")));
+        let fine = out.iter().find(|o| o.id == "fine").expect("fine outcome");
+        assert_eq!(fine.status, OutcomeStatus::Ok);
     }
 
     #[test]

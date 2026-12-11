@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::{EntryState, ScanBoard, ScanInfo};
 use crate::model::CleanerCategory;
@@ -159,7 +160,7 @@ impl ScanBoard {
         // A cleaner switched back on and measured on its own: not part of the count.
         if self.extra.remove(&(cat, item)) {
             if let Some(slot) = self.info.get_mut(cat).and_then(|r| r.get_mut(item)) {
-                *slot = Some(info);
+                *slot = Some(Arc::new(info));
             }
             return false;
         }
@@ -171,7 +172,7 @@ impl ScanBoard {
             return false;
         }
         if let Some(slot) = self.info.get_mut(cat).and_then(|r| r.get_mut(item)) {
-            *slot = Some(info);
+            *slot = Some(Arc::new(info));
         }
         self.pending = self.pending.saturating_sub(1);
         self.pending == 0
@@ -269,7 +270,13 @@ impl ScanBoard {
     }
 
     pub fn get(&self, cat: usize, item: usize) -> Option<&ScanInfo> {
-        self.info.get(cat)?.get(item)?.as_ref()
+        self.info.get(cat)?.get(item)?.as_deref()
+    }
+
+    /// [`Self::get`] as a shared handle: a front-end that copies results out (the web
+    /// UI's snapshots) clones a pointer, not up to [`super::MAX_ENTRIES`] paths.
+    pub fn get_shared(&self, cat: usize, item: usize) -> Option<Arc<ScanInfo>> {
+        self.info.get(cat)?.get(item)?.clone()
     }
 
     /// Sum for a category, if at least one of its cleaners was measured.
@@ -361,12 +368,14 @@ impl ScanBoard {
             if q.is_empty() && ci != active {
                 continue;
             }
+            // Runs on every frame while a filter is typed: no allocation per cleaner.
+            let cat_hit = !q.is_empty() && contains_folded(&cat.name, &q);
             for (ii, item) in cat.items.iter().enumerate() {
                 let hit = q.is_empty()
-                    || item.name.to_lowercase().contains(&q)
-                    || item.description.to_lowercase().contains(&q)
-                    || item.id.to_lowercase().contains(&q)
-                    || cat.name.to_lowercase().contains(&q);
+                    || cat_hit
+                    || contains_folded(&item.name, &q)
+                    || contains_folded(&item.description, &q)
+                    || contains_folded(&item.id, &q);
                 if hit && (!q.is_empty() || !self.is_hidden_empty(categories, ci, ii, hide_empty)) {
                     out.push((ci, ii));
                 }
@@ -430,5 +439,32 @@ impl ScanBoard {
         hide_empty: bool,
     ) -> Option<usize> {
         (0..categories.len()).find(|c| self.category_visible(categories, *c, hide_empty))
+    }
+}
+
+/// `hay` contains the lower-cased `needle`, ignoring case. ASCII text (nearly every
+/// cleaner name) is compared in place; anything else is lower-cased first.
+fn contains_folded(hay: &str, needle: &str) -> bool {
+    if hay.is_ascii() && needle.is_ascii() {
+        let (h, n) = (hay.as_bytes(), needle.as_bytes());
+        n.is_empty() || h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+    } else {
+        hay.to_lowercase().contains(needle)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_folded;
+
+    #[test]
+    fn folded_search_ignores_case_in_ascii_and_unicode() {
+        assert!(contains_folded("Gradle Caches", "gradle"));
+        assert!(contains_folded("Gradle Caches", "e ca"));
+        assert!(contains_folded("anything", ""));
+        assert!(!contains_folded("Gradle", "gradles"));
+        assert!(!contains_folded("", "x"));
+        assert!(contains_folded("Größe Caches", "größe"));
+        assert!(contains_folded("ÄPFEL", "äpfel"));
     }
 }

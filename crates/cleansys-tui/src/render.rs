@@ -1651,7 +1651,11 @@ fn render_action_bar(f: &mut Frame, app: &App, area: Rect) {
         ("Tab", if long { "category" } else { "cat" }, t.accent),
         ("r", if long { "recommended" } else { "rec" }, t.accent),
         ("/", "search", t.accent),
-        ("S", "scan", t.accent),
+        if app.board.is_scanning() {
+            ("Esc", if long { "stop scan" } else { "stop" }, t.warning)
+        } else {
+            ("S", "scan", t.accent)
+        },
         ("x", if long { "scan on/off" } else { "off" }, t.accent),
         ("X", if long { "category scan" } else { "cat" }, t.accent),
         ("C", if long { "schedule" } else { "" }, t.accent),
@@ -1920,7 +1924,7 @@ fn render_help(f: &mut Frame, area: Rect, scroll: u16) -> u16 {
         l("  Enter: Run the selected cleaners (asks for confirmation; y toggles that)"),
         l("  Progress, the outcome and the activity log appear under the list;"),
         l("  q / Esc cancels a running clean, Esc dismisses the summary, L toggles the log"),
-        l("  S: Scan sizes (R too)   x: scan on/off   C: Schedule automatic cleaning"),
+        l("  S: Scan sizes (R too); Esc stops a running scan   C: Schedule automatic cleaning"),
         l("  x: Scan on/off for the highlighted cleaner   X: for its whole category (saved;"),
         l("     slow categories start off, a clean never waits for the scan)"),
         l("  D: Dashboard (disk, space by category/risk)   v: Charts for the highlighted cleaner"),

@@ -118,6 +118,13 @@ fn renders_preview_overlay_with_results() {
     let mut app = app_with_categories();
     app.categories[0].items[0].selected = true;
     app.run_preview();
+    render_once(&mut app); // the "Previewing…" state draws too
+    for _ in 0..1000 {
+        if app.poll_preview() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(app.preview_open);
     render_once(&mut app);
 }
