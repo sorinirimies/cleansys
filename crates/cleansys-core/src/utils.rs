@@ -406,7 +406,7 @@ pub fn get_size(path: &str) -> Result<u64> {
 }
 
 /// Safety net: a cached size older than this is measured again.
-const SIZE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+pub const SIZE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(120);
 /// Most folder sizes remembered (least recently used ones go first).
 const SIZE_CACHE_MAX: usize = 50_000;
 

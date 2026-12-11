@@ -1,0 +1,40 @@
+[package]
+name = "cleansys-fleet"
+version.workspace = true
+edition = "2024"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CleanSys fleet: scan and clean all your machines from one place — an agent per machine (an actor), any number of controllers, over MQTT, frames signed with a shared key"
+rust-version.workspace = true
+readme = "README.md"
+categories = ["filesystem", "os", "network-programming"]
+keywords = ["clean", "fleet", "actor", "mqtt", "cleanup"]
+
+[lib]
+name = "cleansys_fleet"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cleansys-fleet"
+path = "src/main.rs"
+
+[dependencies]
+cleansys-core   = { workspace = true }
+church-actor    = { workspace = true }
+church-schedule = { workspace = true }
+tokio           = { workspace = true }
+serde           = { workspace = true }
+serde_json      = { workspace = true }
+clap            = { workspace = true }
+anyhow          = { workspace = true }
+getrandom       = "0.3"
+
+[dev-dependencies]
+tokio = { workspace = true }
+# A broker in the test process (the library is `mqtt_broker`).
+stem-mqtt-broker = "0.10"
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

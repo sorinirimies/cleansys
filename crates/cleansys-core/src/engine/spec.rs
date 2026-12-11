@@ -9,8 +9,9 @@ pub struct SpecFile {
     pub cleaners: Vec<CleanerSpec>,
 }
 
-/// How costly it is to get back what a cleaner removes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+/// How costly it is to get back what a cleaner removes. Ordered from least to most
+/// costly (`Safe < Moderate < Caution`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Risk {
     /// Regenerated automatically and cheaply (caches, build output).

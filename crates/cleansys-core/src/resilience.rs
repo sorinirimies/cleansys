@@ -1,14 +1,14 @@
 //! The [church](https://github.com/sorinirimies/church) building blocks cleansys uses,
 //! from synchronous code:
 //!
-//! - a **clock passed in** ([`SharedClock`]): code that looks at the time takes one, so a
-//!   test moves a [`ManualClock`] instead of sleeping;
+//! - a **clock passed in** ([`SharedClock`](crate::resilience::SharedClock)): code that looks at the time takes one, so a
+//!   test moves a [`ManualClock`](crate::resilience::ManualClock) instead of sleeping;
 //! - the **circuit breaker** of the sudo gate ([`crate::auth::SudoGate`]);
 //! - the **cache** with a time to live and a size limit (folder sizes, git-tracked folders);
 //! - **sagas** whose steps undo themselves when a later one fails (installing a schedule).
 //!
 //! church's patterns are `async`, but runtime-free: with synchronous steps their futures
-//! finish on the first poll. [`run_now`] polls exactly once, so no executor (and no tokio)
+//! finish on the first poll. [`run_now`](crate::resilience::run_now) polls exactly once, so no executor (and no tokio)
 //! is needed in the core.
 
 use std::future::Future;

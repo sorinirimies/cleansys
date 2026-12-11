@@ -41,7 +41,7 @@ export const APP = {
 }
 
 # Crates published to crates.io, dependencies first.
-export const PUBLISH = ["cleansys-core" "cleansys" "cleansys-gui" "cleansys-web"]
+export const PUBLISH = ["cleansys-core" "cleansys" "cleansys-gui" "cleansys-web" "cleansys-fleet"]
 
 # System packages (apt) every Linux job that compiles installs first, e.g. the
 # headers a GUI toolkit links against: ["libxkbcommon-dev"].

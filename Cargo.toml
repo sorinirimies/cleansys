@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/cleansys-core",
+    "crates/cleansys-fleet",
     "crates/cleansys-gui",
     "crates/cleansys-tui",
     "crates/cleansys-web",
@@ -41,6 +42,9 @@ rayon       = "1.12"
 church-resilience = { version = "0.8", default-features = false, features = ["std"] }
 church-saga       = { version = "0.8", default-features = false }
 church-clock      = { version = "0.8", default-features = false, features = ["std"] }
+# Fleet: actors and nodes over MQTT, frames signed with a shared key.
+church-actor      = { version = "0.8", features = ["mqtt", "auth"] }
+church-schedule   = { version = "0.8" }
 
 # TUI (Ratatui)
 ratatui       = "0.30"
@@ -59,7 +63,7 @@ notify-rust = "4.19"
 
 # Web (Topcoat) — needs Rust 1.98+
 topcoat      = "0.12"
-tokio        = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
+tokio        = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "signal"] }
 
 # Dev dependencies
 assert_cmd = "2.2"
@@ -68,6 +72,7 @@ tempfile   = "3.27"
 
 # Internal crates
 cleansys-core = { path = "crates/cleansys-core", version = "0.27.0" }
+cleansys-fleet = { path = "crates/cleansys-fleet", version = "0.27.0" }
 
 [workspace.lints.rust]
 # FFI (libc, the Windows shell, AppKit) needs unsafe: each use allows it with a reason.
