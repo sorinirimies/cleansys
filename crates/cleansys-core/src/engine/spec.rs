@@ -279,3 +279,85 @@ impl Action {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::registry::parse_spec_file;
+
+    fn one_spec(toml: &str) -> CleanerSpec {
+        parse_spec_file(toml)
+            .expect("valid TOML")
+            .into_iter()
+            .next()
+            .expect("one cleaner")
+    }
+
+    const BASE: &str = "[[cleaner]]\nid=\"t\"\nname=\"T\"\ndescription=\"d\"\n";
+
+    #[test]
+    fn os_filter_is_empty_for_everywhere_and_case_insensitive() {
+        let any = one_spec(&format!(
+            "{BASE}[[cleaner.action]]\ntype=\"delete\"\npaths=[\"/x\"]\n"
+        ));
+        assert!(any.applies_to_current_os(), "no os list = every OS");
+        let mine = one_spec(&format!(
+            "{BASE}os=[\"{}\"]\n[[cleaner.action]]\ntype=\"delete\"\npaths=[\"/x\"]\n",
+            current_os().to_uppercase()
+        ));
+        assert!(mine.applies_to_current_os());
+        let other = one_spec(&format!(
+            "{BASE}os=[\"plan9\"]\n[[cleaner.action]]\ntype=\"delete\"\npaths=[\"/x\"]\n"
+        ));
+        assert!(!other.applies_to_current_os());
+    }
+
+    #[test]
+    fn display_description_notes_the_risk() {
+        let mut s = one_spec(&format!(
+            "{BASE}[[cleaner.action]]\ntype=\"delete\"\npaths=[\"/x\"]\n"
+        ));
+        assert_eq!(s.risk, Risk::Safe, "safe is the default");
+        assert_eq!(s.display_description(), "d");
+        s.risk = Risk::Moderate;
+        assert!(s.display_description().contains("re-download"));
+        s.risk = Risk::Caution;
+        assert!(s.display_description().contains("CAUTION"));
+    }
+
+    #[test]
+    fn delete_templates_combine_shared_and_per_os_paths() {
+        let s = one_spec(&format!(
+            "{BASE}[[cleaner.action]]\ntype=\"delete\"\npaths=[\"~/shared\"]\nlinux=[\"~/l\"]\nmacos=[\"~/m\"]\nwindows=[\"~/w\"]\n"
+        ));
+        let a = &s.actions[0];
+        assert_eq!(a.delete_templates_for("linux"), ["~/shared", "~/l"]);
+        assert_eq!(a.delete_templates_for("macos"), ["~/shared", "~/m"]);
+        assert_eq!(a.delete_templates_for("windows"), ["~/shared", "~/w"]);
+        assert_eq!(
+            a.delete_templates_for("other"),
+            ["~/shared"],
+            "unknown OS: shared only"
+        );
+        if current_os() != "other" {
+            assert_eq!(a.delete_templates().len(), 2, "shared + this OS");
+        }
+    }
+
+    #[test]
+    fn non_delete_actions_have_no_delete_templates() {
+        let s = one_spec(&format!(
+            "{BASE}[[cleaner.action]]\ntype=\"project_artifacts\"\nmarkers=[\"Cargo.toml\"]\nartifacts=[\"target\"]\n"
+        ));
+        assert!(s.actions[0].delete_templates_for("linux").is_empty());
+    }
+
+    #[test]
+    fn unknown_action_types_and_missing_fields_are_rejected() {
+        assert!(parse_spec_file(&format!("{BASE}[[cleaner.action]]\ntype=\"nuke\"\n")).is_err());
+        assert!(
+            parse_spec_file("[[cleaner]]\nid=\"x\"\n").is_err(),
+            "name/description needed"
+        );
+    }
+}
