@@ -17,7 +17,7 @@ and nothing calls `sudo` for real.
 |---|---|---|
 | `cleansys-core` | engine (spec parsing, exec filters incl. `min_age_days`, path resolution, protected paths, one owner per path across all built-in TOML, discovery), scan board (selection, cancel semantics, biggest-first), settings round-trip, schedule, themes | `utils_tests.rs`: `format_size`, `get_size`, `check_root` |
 | `cleansys` (TUI/CLI) | app state, menu, dialog sizing/opacity, run worker | `app_tests.rs` (key handling, settings rows), `render_tests.rs` (TestBackend frames), `integration_tests.rs` (CLI via `assert_cmd`), `skip_run.rs`, `password_prompt_tests.rs` |
-| `cleansys-gui` | state/update messages, view building | — |
+| `cleansys-gui` | state/update messages, view building (`view/` is split into `mod`, `widgets`, `dialogs`, `schedule`, `settings`) | — |
 | `cleansys-web` | pages, components, api | `server.rs` (HTTP end to end) |
 
 ## Guard rails worth knowing
@@ -43,6 +43,15 @@ and nothing calls `sudo` for real.
 - A new scan clears the last clean's result: TUI `a_new_scan_clears_the_previous_clean_result`, GUI and web `a_new_scan_clears_*`. The automatic re-scan after a clean keeps it (`begin_scan`).
 - `engine::exec::tests::command_preview_*` / `a_failing_or_silent_dry_run_*`: a command that removes only part of a folder previews just the files its dry run lists (not the whole folder), a failing or silent dry run previews 0, and a real run reports what was actually freed. Registry guard: pacman and snap must carry `preview_args`. GUI `when_the_last_cleaner_finishes_the_sizes_are_measured_again`: finishing a clean drops the old size and starts a rescan whose result replaces it.
 - `engine::deep::tests::names_and_extensions_are_alternatives`: deep-scan `names` / `extensions` matching.
+- Shared scan driver: `scan::jobs::tests` (`ScanJobs`: a scan starts unticked and skips disabled cleaners, stop keeps results, switching off/on measures only that cleaner, a clean defers the re-measure). The TUI (`app.scan_jobs`) and web (`Inner::scans`) both use it; web `snapshots_share_scan_results_instead_of_copying_them` guards the `Arc` results.
+- Stopping a scan: TUI `esc_stops_a_running_scan_and_keeps_what_it_found` / `esc_clears_the_filter_before_it_stops_the_scan`, web `stop_scan_ends_the_scan_and_keeps_the_board` and server `stop_scan_button_stops_the_running_scan`; the GUI has `StopScan`.
+- Disk usage browser (core `engine::usage::Browser`, shared by all three UIs): `browser_opens_a_folder_at_once_and_comes_back_to_the_same_row`, `browser_files_cannot_be_opened_and_the_cursor_is_clamped`, `browser_delete_needs_confirmation_refuses_exclusions_and_updates_the_numbers`; GUI `disk_usage_*` (the delete runs on a worker; closing waits for it), web server `disk_usage_page_*` (row-indexed forms; no delete unless `allow_usage_deletes`). Tests delete **permanently**, never into the real trash.
+- Dashboard: core `scan::overview::tests` (per category with root halves merged, per risk, biggest cleaners); TUI `dashboard_renders_with_and_without_data`, GUI `view_draws_the_overview_*`, web `dashboard_sums_up_the_scan_like_the_tui_and_gui`.
+- Preview: core `preview_parallel_keeps_order_and_reports_errors_and_crashes` and `a_crashing_cleaner_in_a_parallel_preview_is_reported_not_dropped`; TUI previews in the background (`wait_preview` in `app_tests.rs`), `a_second_preview_request_while_one_runs_is_ignored`.
+- Redraw on change: TUI `an_idle_screen_asks_for_no_redraw_but_a_scan_does`, `a_parked_category_pulses_now_and_then_not_every_tick` (the event loop draws only after a key, a resize, new results or an animation frame).
+- System theme: `the_system_answer_is_remembered_and_refreshed_off_the_caller` (the OS light/dark query runs at most every 2 s, never on the caller after the first time).
+- Scan times: `a_partial_scan_keeps_the_other_cleaners_times` (merged, not overwritten); unit tests never write `scan_times.json`.
+- Duplicates: `a_pair_with_the_same_start_is_only_a_duplicate_when_every_byte_matches` (pairs are compared byte for byte without hashing first).
 - `browsers.toml`, `apps.toml`, `games.toml` are generated — add hand-written browser cleaners to `browsers_extra.toml`, never to the generated file (`just gen-packs` overwrites it).
 - `model::tests::every_category_is_a_known_theme_on_the_right_side`: root cleaners need a system category.
 - TUI tests index settings rows by position: adding a row shifts `settings_cursor` values in `app_tests.rs`.

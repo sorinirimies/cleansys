@@ -20,12 +20,14 @@ sidebar collapses into a one-line category bar (Tab / Shift+Tab).
 | `a` / `n`, `A` / `N` | Tick / untick everything listed, in this category / everywhere |
 | `/` | **Filter** across all categories (Enter keeps it, Esc clears) |
 | `e` | Hide / show cleaners with nothing to clean |
-| `d` | Preview — exact paths and sizes, deletes nothing |
+| `d` | Preview — exact paths and sizes, deletes nothing (measured in the background, all ticked cleaners side by side; the overlay opens when it is done) |
 | `Enter` | Run (asks for confirmation; `y` toggles the prompt). Progress, the outcome and the log appear **under the list** — the view never changes; `q` / `Esc` cancels, `Esc` dismisses the summary |
-| `S` | **Scan** — measure every cleaner (`R` still works as an alias) |
+| `S` | **Scan** — measure every cleaner (`R` still works as an alias). `Esc` stops a running scan; the sizes found so far stay |
 | `x` | Opt the highlighted cleaner in / out of scanning (saved as `disabled_cleaners` in `settings.json`); a switched-off row says *scan off · x to enable* |
 | `X` | Opt the whole category of the highlighted cleaner in / out of scanning (saved as `enabled_categories` / `disabled_categories`). Slow categories (project build folders, large and old files, app caches, games, …) start **off**; the list is `../crates/cleansys-core/src/scan_defaults.toml`. Precedence: cleaner, then category, then default. The GUI and web UI have a *Scan* switch per category and per cleaner |
 | `C` | **Schedules** — list, add, edit, pause, delete automatic cleaning |
+| `D` | **Dashboard** — disk use, reclaimable space per category and risk, the biggest cleaners (the GUI's *📊 Overview*, the web's `/dashboard`) |
+| `U` | **Disk usage** — where did my disk go? `↑/↓` move, `Enter`/`→` open a folder (shown at once, refined in the background), `←` up, `d` delete (asks; trash by default, `p` permanent). The GUI's *💽 Disk usage*, the web's `/usage` |
 | `L` | Show / hide the **activity log** under the list |
 | `o` / `i` | **Settings** / **About** overlay (`Tab` switches; see [Settings & About](#settings--about)) |
 | `?`, `Esc`, `q` | Help · back/cancel · quit |
@@ -40,6 +42,7 @@ Marks next to names: `~` moderate, `!` caution, `(root)` needs your password.
 - **Details**: each cleaner has a *▸ Details* button listing every path with a checkbox — untick the projects you want to keep. The **Idle ≥** drop-down in the action bar sets how long a project must be untouched before its build output is offered.
 - **Activity panel** — fills the full width, its height is set by dragging the grip along its top edge (remembered across launches), and **Clear** lights up only when there is something to clear.
 - **Window resizer** — on macOS the GUI installs the standard **Window** menu (Zoom, *Move & Resize*, Fill, Center, Full Screen Tile), which winit's default menu bar lacks and which the system's tiling shortcuts (e.g. ⌃⌘←) need — see [`macos.rs`](../crates/cleansys-gui/src/macos.rs). It also has its own shortcuts: `⌘1`–`⌘4` Compact / Medium / Wide / Large (one per responsive layout), `⌘0` reset, `⌘+` / `⌘−` larger / smaller, `⌘⇧M` maximise, `⌃⌘F` or `F11` full screen (`Ctrl` instead of `⌘` on Windows/Linux). The same controls are in **⚙ Settings → Window**, and the size is remembered for the next launch.
+- 📊 **Overview** sums up the last scan (disk use, per category, per risk, biggest cleaners); 💽 **Disk usage** browses folders biggest first and deletes after a confirmation (trash by default, on a worker thread).
 - ⏰ **Schedule** opens the automatic-cleaning dialog. 43 themes (Catppuccin, Dracula, Nord, Tokyo Night…), remembered across restarts.
 - Scans and runs happen on background threads — the window never freezes.
 - **Details & day selector** — see [below](#details--fine-grained-selection).
@@ -158,7 +161,7 @@ sudo cleansys-web                # optional: run as root (no password prompt nee
 
 - **Details**: *▸ Details* under a cleaner lists every path with a checkbox (*Select all* / *Select none*); the **Idle ≥** drop-down in the action bar sets the project idle-days threshold.
 - **Settings & About**: `/settings` (idle days, scan depth, folders, exclusions, preferences) and `/about` (version, developer, GitHub); the version is on every page.
-- **Pages**: `/` cleaners (sidebar, search, hide-empty, risk badges, sizes) · `/preview` dry run · `/confirm` → `/progress` real clean · `/schedule` automatic cleaning.
+- **Pages**: `/` cleaners (sidebar, search, hide-empty, risk badges, sizes; *■ Stop scan* while one runs) · `/preview` dry run · `/confirm` → `/progress` real clean · `/schedule` automatic cleaning · `/dashboard` the scan summed up · `/usage` disk usage browser (rows are addressed by position, never by a path from the browser; deleting is offered on a loopback server only).
 - **JSON**: `/api/categories` · `/api/status` · `/api/themes` · `/api/health`.
 - **Responsive**: ≥ 980 px sidebar · ≥ 700 px narrower sidebar · below that a category drop-down, icon-only buttons and a full-width *Clean* button.
 - **Safe by construction**: binds to `127.0.0.1` (warns loudly otherwise), rejects unknown `Host` headers (DNS-rebinding), uses Topcoat's built-in cross-origin protection for every state-changing route, only redirects to same-site paths, and applies the same protected-path / `caution` / running-app rules as the other front-ends. Root cleaners can be ticked; on a loopback bind, running them asks for your sudo password in the browser (kept in memory only for that clean, then wiped). On a non-loopback bind they stay disabled unless the server itself runs as root.

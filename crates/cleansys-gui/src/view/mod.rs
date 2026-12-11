@@ -12,7 +12,6 @@ use crate::message::Message;
 use crate::state::{CleanSysGui, SettingsTab};
 use crate::theme::ThemeColors;
 use crate::theme_selector::theme_selector;
-use crate::window::WindowPreset;
 
 mod dialogs;
 mod schedule;

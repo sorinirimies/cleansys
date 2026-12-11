@@ -121,7 +121,7 @@ Every screenshot runs on a synthetic home folder ([`demo/fixture.nu`](demo/fixtu
 - **Recommended preset** — `r` / ✨ ticks only safe, user-land cleaners with something to free. Risk levels: `safe`, `moderate` (`~`), `caution` (`!`, never in bulk or unattended runs).
 - **Scan what you want** — slow categories start unscanned; switch any category or cleaner on or off ([how](docs/USAGE.md#choosing-what-is-scanned)). A clean stops a running scan; a new one starts when it ends.
 - **Automatic cleaning** — as many schedules as you like (every few minutes, hourly, daily, weekly or monthly), each pausable, via systemd/cron, launchd or Task Scheduler ([how](docs/USAGE.md#automatic-cleaning)).
-- **Disk usage and deep clean** — `cleansys usage` shows where the space went; Large & Old Files and duplicates are opt-in.
+- **Disk usage and deep clean** — a disk usage browser in every front-end (TUI `U`, GUI *💽 Disk usage*, web `/usage`, `cleansys usage`) shows where the space went and deletes after asking; a dashboard sums up the scan; Large & Old Files and duplicates are opt-in.
 - **Four front-ends, one engine** — TUI, GUI, web UI and CLI share cleaners, scanner, scheduler, settings, safety rules and 104 themes.
 - **Scriptable** — `--json`, stable cleaner ids, exit codes.
 
