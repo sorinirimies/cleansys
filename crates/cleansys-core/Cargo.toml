@@ -24,6 +24,9 @@ rayon       = { workspace = true }
 regex       = { workspace = true }
 tempfile    = { workspace = true }
 rusqlite    = { workspace = true }
+church-resilience = { workspace = true }
+church-saga = { workspace = true }
+church-clock = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

@@ -738,17 +738,112 @@ fn write_crontab(text: &str) -> Result<()> {
 
 /// Save `schedule` (add or replace by id) and sync its OS job: installed when enabled,
 /// removed when paused (`Ok(None)`).
+///
+/// All or nothing: a step that fails undoes the ones before it (a saga), so a failed
+/// `systemctl enable` leaves neither a schedule marked enabled without a job, nor stray
+/// unit files, nor the previous job removed.
 pub fn upsert(schedule: &Schedule) -> Result<Option<InstalledJob>> {
-    schedule.validate()?;
-    let mut all = list();
-    upsert_in(&mut all, schedule);
-    save_list(&all)?;
-    if schedule.enabled {
-        install_os_job(schedule).map(Some)
-    } else {
-        remove_os_job(&schedule.id)?;
-        Ok(None)
+    upsert_with(&OsJobs, schedule)
+}
+
+/// Where schedules and their OS jobs live: the real system, or a test double.
+pub trait JobStore: Sync {
+    /// The saved schedules.
+    fn load(&self) -> Vec<Schedule>;
+    /// Replace the saved schedules.
+    fn save(&self, all: &[Schedule]) -> Result<()>;
+    /// Install the OS job of `s` (replacing one with its id).
+    fn install(&self, s: &Schedule) -> Result<InstalledJob>;
+    /// Remove the OS job `id` and whatever of it is left (a missing one is fine).
+    fn uninstall(&self, id: &str) -> Result<()>;
+}
+
+/// The real system: `schedules.json` and systemd / cron / launchd / Task Scheduler.
+struct OsJobs;
+
+impl JobStore for OsJobs {
+    fn load(&self) -> Vec<Schedule> {
+        list()
     }
+    fn save(&self, all: &[Schedule]) -> Result<()> {
+        save_list(all)
+    }
+    fn install(&self, s: &Schedule) -> Result<InstalledJob> {
+        install_os_job(s)
+    }
+    fn uninstall(&self, id: &str) -> Result<()> {
+        remove_os_job(id)
+    }
+}
+
+/// [`upsert`] against any [`JobStore`]. Steps, each undone if a later one fails:
+/// 1. save the list (undo: save the old list);
+/// 2. remove the schedule's current OS job (undo: install the old schedule's job again,
+///    when it was enabled);
+/// 3. install the new job when enabled (a failed install first removes what it left).
+pub fn upsert_with(store: &dyn JobStore, schedule: &Schedule) -> Result<Option<InstalledJob>> {
+    use crate::resilience::{Saga, run_now};
+    schedule.validate()?;
+    let before = store.load();
+    let previous = before
+        .iter()
+        .find(|s| s.id == schedule.id && s.enabled)
+        .cloned();
+    let mut after = before.clone();
+    upsert_in(&mut after, schedule);
+    let id = schedule.id.as_str();
+
+    let saga = Saga::start(
+        "save the schedule",
+        |()| async { store.save(&after).map_err(|e| format!("{e:#}")) },
+        |()| async { store.save(&before).map_err(|e| format!("{e:#}")) },
+    )
+    .then(
+        "remove the current job",
+        |()| async { store.uninstall(id).map_err(|e| format!("{e:#}")) },
+        |()| async {
+            match &previous {
+                Some(p) => store.install(p).map(|_| ()).map_err(|e| format!("{e:#}")),
+                None => Ok(()),
+            }
+        },
+    )
+    .then(
+        "install the job",
+        |()| async {
+            if !schedule.enabled {
+                return Ok(None);
+            }
+            match store.install(schedule) {
+                Ok(job) => Ok(Some(job)),
+                Err(e) => {
+                    // Whatever the failed install wrote (unit files, a crontab line) goes.
+                    let _ = store.uninstall(id);
+                    Err(format!("{e:#}"))
+                }
+            }
+        },
+        |_| async { store.uninstall(id).map_err(|e| format!("{e:#}")) },
+    );
+    let outcome = run_now(saga.run(()));
+    let undone = outcome.fully_compensated();
+    let leftovers: Vec<String> = outcome
+        .compensation_failures
+        .iter()
+        .map(|c| format!("{}: {}", c.step, c.error))
+        .collect();
+    outcome.result.map_err(|f| {
+        if undone {
+            anyhow::anyhow!("{}: {} (nothing was changed)", f.step, f.error)
+        } else {
+            anyhow::anyhow!(
+                "{}: {} (could not undo: {}; check `cleansys schedule list`)",
+                f.step,
+                f.error,
+                leftovers.join("; ")
+            )
+        }
+    })
 }
 
 /// Save `schedule` as enabled and install its OS job.
@@ -862,14 +957,18 @@ fn remove_os_job(id: &str) -> Result<()> {
         let dir = systemd_dir()?;
         let unit = unit_name(id);
         let timer = dir.join(format!("{unit}.timer"));
+        let service = dir.join(format!("{unit}.service"));
         if timer.exists() {
             run(
                 "systemctl",
                 &["--user", "disable", "--now", &format!("{unit}.timer")],
             )
             .ok();
+        }
+        // Also a service file left alone by an install that failed half way.
+        if timer.exists() || service.exists() {
             std::fs::remove_file(&timer).ok();
-            std::fs::remove_file(dir.join(format!("{unit}.service"))).ok();
+            std::fs::remove_file(&service).ok();
             run("systemctl", &["--user", "daemon-reload"]).ok();
         }
         if super::paths::find_program("crontab").is_some() {
@@ -887,18 +986,59 @@ fn remove_os_job(id: &str) -> Result<()> {
 }
 
 /// Remove schedule `id`: its OS job, its list entry and its last-run record.
+///
+/// All or nothing like [`upsert`]: when the list can't be saved, the job is put back.
 pub fn remove(id: &str) -> Result<()> {
-    remove_os_job(id)?;
-    let mut all = list();
-    let before = all.len();
-    all.retain(|s| s.id != id);
-    if all.len() != before {
-        save_list(&all)?;
-    }
+    remove_with(&OsJobs, id)?;
     if let Ok(p) = LastRun::path_for(id) {
         std::fs::remove_file(p).ok();
     }
     Ok(())
+}
+
+/// [`remove`] against any [`JobStore`]: remove the OS job (undo: install it again when it
+/// was enabled), then save the list without the schedule.
+pub fn remove_with(store: &dyn JobStore, id: &str) -> Result<()> {
+    use crate::resilience::{Saga, run_now};
+    let before = store.load();
+    let previous = before.iter().find(|s| s.id == id && s.enabled).cloned();
+    let after: Vec<Schedule> = before.iter().filter(|s| s.id != id).cloned().collect();
+    let changed = after.len() != before.len();
+    let saga = Saga::start(
+        "remove the job",
+        |()| async { store.uninstall(id).map_err(|e| format!("{e:#}")) },
+        |()| async {
+            match &previous {
+                Some(p) => store.install(p).map(|_| ()).map_err(|e| format!("{e:#}")),
+                None => Ok(()),
+            }
+        },
+    )
+    .then(
+        "save the schedules",
+        |()| async {
+            if changed {
+                store.save(&after).map_err(|e| format!("{e:#}"))
+            } else {
+                Ok(())
+            }
+        },
+        |()| async { store.save(&before).map_err(|e| format!("{e:#}")) },
+    );
+    let outcome = run_now(saga.run(()));
+    let undone = outcome.fully_compensated();
+    outcome.result.map_err(|f| {
+        anyhow::anyhow!(
+            "{}: {} ({})",
+            f.step,
+            f.error,
+            if undone {
+                "nothing was changed"
+            } else {
+                "could not undo everything; check `cleansys schedule list`"
+            }
+        )
+    })
 }
 
 /// What a schedule is doing right now, for lists and status lines.
@@ -1001,6 +1141,185 @@ mod tests {
             day_of_month: 15,
             ..Schedule::default()
         }
+    }
+
+    /// An in-memory [`JobStore`] that fails where told and records what it did.
+    #[derive(Default)]
+    struct FakeStore {
+        list: std::sync::Mutex<Vec<Schedule>>,
+        /// Installed jobs: id -> the schedule installed.
+        jobs: std::sync::Mutex<std::collections::HashMap<String, Schedule>>,
+        /// Installs leave this "unit file" behind even when they fail.
+        leftovers: std::sync::Mutex<Vec<String>>,
+        fail_save_nth: Option<usize>,
+        fail_install_of: Option<u8>,
+        fail_uninstall: bool,
+        saves: std::sync::atomic::AtomicUsize,
+    }
+
+    impl JobStore for FakeStore {
+        fn load(&self) -> Vec<Schedule> {
+            self.list.lock().unwrap().clone()
+        }
+        fn save(&self, all: &[Schedule]) -> Result<()> {
+            let n = self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.fail_save_nth == Some(n) {
+                bail!("disk full");
+            }
+            *self.list.lock().unwrap() = all.to_vec();
+            Ok(())
+        }
+        fn install(&self, s: &Schedule) -> Result<InstalledJob> {
+            self.leftovers.lock().unwrap().push(s.id.clone());
+            if self.fail_install_of == Some(s.hour) {
+                bail!("systemctl enable failed");
+            }
+            self.jobs.lock().unwrap().insert(s.id.clone(), s.clone());
+            Ok(InstalledJob { backend: "fake" })
+        }
+        fn uninstall(&self, id: &str) -> Result<()> {
+            if self.fail_uninstall {
+                bail!("permission denied");
+            }
+            self.jobs.lock().unwrap().remove(id);
+            self.leftovers.lock().unwrap().retain(|x| x != id);
+            Ok(())
+        }
+    }
+
+    fn enabled(hour: u8) -> Schedule {
+        Schedule {
+            id: "default".into(),
+            enabled: true,
+            hour,
+            ..sched(Frequency::Daily)
+        }
+    }
+
+    /// A store with schedule `default` at 4:05 saved and installed.
+    fn installed() -> FakeStore {
+        let st = FakeStore::default();
+        upsert_with(&st, &enabled(4)).unwrap();
+        st.saves.store(0, std::sync::atomic::Ordering::SeqCst);
+        st
+    }
+
+    #[test]
+    fn upsert_saves_and_installs_and_pausing_removes_the_job() {
+        let st = installed();
+        assert_eq!(st.jobs.lock().unwrap()["default"].hour, 4);
+        let job = upsert_with(&st, &enabled(6)).unwrap();
+        assert_eq!(job.map(|j| j.backend), Some("fake"));
+        assert_eq!(st.jobs.lock().unwrap()["default"].hour, 6, "replaced");
+        let paused = Schedule {
+            enabled: false,
+            ..enabled(6)
+        };
+        assert!(upsert_with(&st, &paused).unwrap().is_none());
+        assert!(st.jobs.lock().unwrap().is_empty());
+        assert!(!st.list.lock().unwrap()[0].enabled);
+    }
+
+    #[test]
+    fn a_failed_install_restores_the_old_list_and_the_old_job_and_leaves_no_files() {
+        let st = FakeStore {
+            fail_install_of: Some(9),
+            ..installed()
+        };
+        let e = upsert_with(&st, &enabled(9)).unwrap_err().to_string();
+        assert!(
+            e.contains("install the job") && e.contains("nothing was changed"),
+            "{e}"
+        );
+        assert_eq!(st.list.lock().unwrap()[0].hour, 4, "the old list is back");
+        assert_eq!(
+            st.jobs.lock().unwrap().get("default").map(|s| s.hour),
+            Some(4),
+            "the old job runs again"
+        );
+        assert_eq!(
+            *st.leftovers.lock().unwrap(),
+            ["default"],
+            "only the old job's files"
+        );
+    }
+
+    #[test]
+    fn a_failed_install_of_a_new_schedule_leaves_nothing_behind() {
+        let st = FakeStore {
+            fail_install_of: Some(9),
+            ..FakeStore::default()
+        };
+        assert!(upsert_with(&st, &enabled(9)).is_err());
+        assert!(st.list.lock().unwrap().is_empty(), "not saved");
+        assert!(st.jobs.lock().unwrap().is_empty());
+        assert!(
+            st.leftovers.lock().unwrap().is_empty(),
+            "no stray unit files"
+        );
+    }
+
+    #[test]
+    fn a_failed_save_touches_no_job() {
+        let st = FakeStore {
+            fail_save_nth: Some(0),
+            ..installed()
+        };
+        assert!(upsert_with(&st, &enabled(9)).is_err());
+        assert_eq!(
+            st.jobs.lock().unwrap()["default"].hour,
+            4,
+            "the old job is untouched"
+        );
+        assert_eq!(st.list.lock().unwrap()[0].hour, 4);
+    }
+
+    #[test]
+    fn an_undo_that_fails_is_reported_not_hidden() {
+        // The install fails, and so does restoring the old list.
+        let st = FakeStore {
+            fail_install_of: Some(9),
+            fail_save_nth: Some(1),
+            ..installed()
+        };
+        let e = upsert_with(&st, &enabled(9)).unwrap_err().to_string();
+        assert!(
+            e.contains("could not undo") && e.contains("save the schedule"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn remove_takes_the_job_and_the_entry_and_puts_the_job_back_when_saving_fails() {
+        let st = installed();
+        remove_with(&st, "default").unwrap();
+        assert!(st.jobs.lock().unwrap().is_empty() && st.list.lock().unwrap().is_empty());
+
+        let st = FakeStore {
+            fail_save_nth: Some(0),
+            ..installed()
+        };
+        let e = remove_with(&st, "default").unwrap_err().to_string();
+        assert!(e.contains("nothing was changed"), "{e}");
+        assert_eq!(
+            st.jobs.lock().unwrap()["default"].hour,
+            4,
+            "the job runs again"
+        );
+        assert_eq!(st.list.lock().unwrap().len(), 1);
+        // An unknown id is fine.
+        remove_with(&FakeStore::default(), "nope").unwrap();
+    }
+
+    #[test]
+    fn an_invalid_schedule_changes_nothing() {
+        let st = installed();
+        let bad = Schedule {
+            hour: 99,
+            ..enabled(4)
+        };
+        assert!(upsert_with(&st, &bad).is_err());
+        assert_eq!(st.saves.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]

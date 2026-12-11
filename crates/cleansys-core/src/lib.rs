@@ -32,8 +32,13 @@ pub mod engine;
 /// Framework-agnostic domain model (cleaner items, categories, run status).
 pub mod model;
 
-pub mod scan;
+/// church (resilience, sagas, an injectable clock) for synchronous code.
+pub mod resilience;
+
 /// Background scanning: how much can every cleaner free?
+pub mod scan;
+
+/// What the category menu shows: one category, or all the cleaners of an area.
 pub mod scope;
 
 /// Persisted user preferences (theme, etc.), shared by the TUI and GUI.
