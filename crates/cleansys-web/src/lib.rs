@@ -9,6 +9,7 @@
 //! | [`pages`] | the pages and form routes |
 //! | [`usage`] | the disk usage page (`/usage`, the shared core browser) |
 //! | [`components`] | reusable view components |
+//! | [`keys`] | keyboard shortcuts: the page script and the `?` help |
 //! | [`dashboard`] | the dashboard (`/dashboard`, the shared core overview) |
 //! | [`api`] | JSON + static routes |
 //! | [`style`] | the responsive stylesheet |
@@ -26,6 +27,7 @@ pub mod api;
 pub mod app;
 pub mod components;
 pub mod dashboard;
+pub mod keys;
 pub mod pages;
 pub mod state;
 pub mod style;

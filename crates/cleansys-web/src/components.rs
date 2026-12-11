@@ -39,7 +39,19 @@ pub(crate) async fn document(
                 topcoat::dev::script()
             </head>
             <body><main>(child)
+                <dialog id="keys" aria-label="Keyboard shortcuts">
+                    <h2>"⌨ Keyboard shortcuts"</h2>
+                    <table class="keys">
+                        for k in crate::keys::SHORTCUTS {
+                            <tr><td><kbd>(k.label)</kbd></td><td>(k.what)</td></tr>
+                        }
+                        <tr><td><kbd>"s"</kbd></td><td>"Scanning on/off for the focused cleaner"</td></tr>
+                        <tr><td><kbd>"?"</kbd></td><td>"This help (Esc closes)"</td></tr>
+                    </table>
+                    <form method="dialog"><button>"Close"</button></form>
+                </dialog>
                 <div class="verline">
+                    <a href="#" onclick="document.getElementById('keys').showModal();return false" title="Keyboard shortcuts">"⌨ ? shortcuts"</a> " · "
                     (cleansys_core::appinfo::title()) " · "
                     <a href=(cleansys_core::appinfo::GITHUB_PROFILE) target="_blank" rel="noopener">"GitHub"</a> " · "
                     <a href="/about">"About"</a>
@@ -350,11 +362,11 @@ pub(crate) async fn action_bar(
                     <input type="hidden" name="back" value=(back.clone())>
                     <input type="hidden" name="cat" value=(cat.to_string())>
                     if !hide { <input type="hidden" name="hide" value="0"> }
-                    <button name="op" value="recommended" title="Tick only the safe, user-land cleaners that have something to free"><span class="ico">"✨"</span><span class="lbl">"✨ Recommended"</span></button>
+                    <button name="op" value="recommended" title="Tick only the safe, user-land cleaners that have something to free (shortcut: r)"><span class="ico">"✨"</span><span class="lbl">"✨ Recommended"</span></button>
                     <button name="op" value="none" title="Untick everything"><span class="ico">"☐"</span><span class="lbl">"Select none"</span></button>
-                    <button name="op" value="rescan" title="Measure what every cleaner can free again (shortcut: Shift+R)"><span class="ico">"⟳"</span><span class="lbl">"⟳ Scan"</span></button>
+                    <button name="op" value="rescan" title="Measure what every cleaner can free again (shortcut: S)"><span class="ico">"⟳"</span><span class="lbl">"⟳ Scan"</span></button>
                     if snap.scanning {
-                        <button name="op" value="stop" title="Stop measuring; the sizes found so far stay"><span class="ico">"■"</span><span class="lbl">"■ Stop scan"</span></button>
+                        <button name="op" value="stop" title="Stop measuring; the sizes found so far stay (shortcut: Esc)"><span class="ico">"■"</span><span class="lbl">"■ Stop scan"</span></button>
                     }
                 </form>
                 <form method="post" action="/min-age" class="age" title="Project build output (target/, node_modules, …) is only offered when its project was untouched this long">
@@ -370,7 +382,7 @@ pub(crate) async fn action_bar(
                         </select>
                     </label>
                 </form>
-                <a class="btn" href=(if can_run { "/preview" } else { "#" }) aria-disabled=(if can_run { "false" } else { "true" }) title="Show exactly what would be removed (deletes nothing)"><span class="ico">"🔍"</span><span class="lbl">"🔍 Preview"</span></a>
+                <a class="btn" href=(if can_run { "/preview" } else { "#" }) aria-disabled=(if can_run { "false" } else { "true" }) title="Show exactly what would be removed, deletes nothing (shortcut: d)"><span class="ico">"🔍"</span><span class="lbl">"🔍 Preview"</span></a>
                 if can_run && !snap.confirm_before_run {
                     <form method="post" action="/run">
                         <button class="btn primary" type="submit" title="Asking first is off in Settings">

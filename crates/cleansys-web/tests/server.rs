@@ -1007,3 +1007,88 @@ async fn dashboard_sums_up_the_scan_like_the_tui_and_gui() {
     let home = get(addr, "/").await;
     assert!(home.body.contains("href=\"/dashboard\"") && home.body.contains("href=\"/usage\""));
 }
+
+/// `attr='val'` / `attr=val` pairs of a CSS selector, as they appear in HTML.
+fn selector_attrs(sel: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = sel;
+    while let Some(open) = rest.find('[') {
+        let Some(close) = rest[open..].find(']') else {
+            break;
+        };
+        let inner = &rest[open + 1..open + close];
+        if let Some((attr, val)) = inner.split_once('=') {
+            out.push(format!("{attr}=\"{}\"", val.trim_matches('\'')));
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out
+}
+
+#[tokio::test]
+async fn every_shortcut_target_exists_on_some_page_and_the_help_is_on_every_page() {
+    let sb = sandbox();
+    let home = sb
+        .project
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("sandbox home");
+    std::fs::create_dir_all(home.join("keys-dir")).unwrap();
+    std::fs::write(home.join("keys-dir/f"), vec![0u8; 50_000]).unwrap();
+    let state = Shared::new(test_categories());
+    state.allow_usage_deletes(true);
+    let addr = start_state(state).await;
+    wait_for_scan(addr).await;
+    // Tick something so Preview / Clean / the confirmation are live.
+    post(addr, "/select", "op=all&back=%2F").await;
+    let mut bodies = String::new();
+    for path in [
+        "/",
+        "/preview",
+        "/confirm",
+        "/dashboard",
+        "/schedule",
+        "/settings",
+        "/about",
+    ] {
+        let r = get(addr, path).await;
+        assert!(
+            r.body.contains("<dialog id=\"keys\""),
+            "{path} has no shortcut help"
+        );
+        bodies.push_str(&r.body);
+    }
+    bodies.push_str(&usage_settled(addr).await.body);
+    let i = row_index(&bodies, "keys-dir").expect("a usage row");
+    post(addr, "/usage/delete", &format!("i={i}")).await;
+    bodies.push_str(&get(addr, "/usage").await.body);
+    post(addr, "/usage/cancel", "").await;
+    // Buttons shown only in a moment the test can't hold (■ Stop scan while a scan
+    // runs) are looked up in the page source instead.
+    for src in [
+        include_str!("../src/components.rs"),
+        include_str!("../src/pages.rs"),
+        include_str!("../src/usage.rs"),
+    ] {
+        bodies.push_str(src);
+    }
+
+    for s in cleansys_web::keys::SHORTCUTS {
+        for t in s.targets {
+            if t.starts_with("rows:") {
+                assert!(bodies.contains("class=\"usage-table\""));
+                continue;
+            }
+            let sel = t.trim_start_matches("row:").trim_start_matches("focus:");
+            for attr in selector_attrs(sel) {
+                assert!(
+                    bodies.contains(&attr),
+                    "shortcut {:?}: `{attr}` (from `{t}`) is on no page",
+                    s.keys
+                );
+            }
+        }
+    }
+    let js = get(addr, "/app.js").await.body;
+    assert!(js.contains("\"Escape\"") && js.contains("showModal"));
+}

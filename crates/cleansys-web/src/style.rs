@@ -115,6 +115,12 @@ form.inline { display:inline; }
 button.link { background:none; border:0; padding:0; color:var(--accent); cursor:pointer; font:inherit; text-align:left; }
 button.link:hover { text-decoration:underline; }
 .usage-table { width:100%; border-collapse:collapse; }
+.usage-table tr:focus-within { background:var(--sel); }
+dialog#keys { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:10px; padding:16px 20px; max-width:560px; }
+dialog#keys::backdrop { background:rgba(0,0,0,.45); }
+dialog#keys h2 { margin:0 0 10px; font-size:16px; }
+table.keys td { padding:2px 12px 2px 0; vertical-align:top; }
+kbd { font-family:ui-monospace,monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; font-size:12px; }
 .usage-table td { padding:3px 8px 3px 0; }
 .usage-table td.bar { width:22%; min-width:80px; }
 .usage .crumbs code { word-break:break-all; }
