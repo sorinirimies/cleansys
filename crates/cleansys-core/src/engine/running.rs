@@ -23,13 +23,20 @@ fn norm(name: &str) -> String {
 
 fn process_names() -> HashSet<String> {
     #[cfg(windows)]
-    let out = Command::new("tasklist")
-        .args(["/FO", "CSV", "/NH"])
-        .output();
+    let out = crate::utils::output_within(
+        Command::new("tasklist").args(["/FO", "CSV", "/NH"]),
+        crate::utils::PROBE_TIMEOUT,
+    );
     #[cfg(target_os = "macos")]
-    let out = Command::new("ps").args(["-axco", "command="]).output();
+    let out = crate::utils::output_within(
+        Command::new("ps").args(["-axco", "command="]),
+        crate::utils::PROBE_TIMEOUT,
+    );
     #[cfg(all(unix, not(target_os = "macos")))]
-    let out = Command::new("ps").args(["-A", "-o", "comm="]).output();
+    let out = crate::utils::output_within(
+        Command::new("ps").args(["-A", "-o", "comm="]),
+        crate::utils::PROBE_TIMEOUT,
+    );
 
     let Ok(out) = out else { return HashSet::new() };
     String::from_utf8_lossy(&out.stdout)
