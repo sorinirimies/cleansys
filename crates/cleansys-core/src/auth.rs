@@ -79,6 +79,9 @@ pub enum AuthFailure {
     NotAllowed,
     /// sudo refused for another reason; its own message is kept.
     Other(String),
+    /// Not even asked: after [`SudoGate`]'s wrong passwords in a row, password checks pause
+    /// for this many seconds, so the next typo can't lock the account in `pam_faillock`.
+    Paused(u64),
 }
 
 impl AuthFailure {
@@ -92,6 +95,11 @@ impl AuthFailure {
                 .to_string(),
             Self::NotAllowed => "This user is not allowed to use sudo.".to_string(),
             Self::Other(m) => format!("sudo refused: {m}"),
+            Self::Paused(secs) => format!(
+                "{WRONG_IN_A_ROW} wrong passwords in a row: try again in {secs} s. Most systems \
+                 lock the account (pam_faillock) after 3 wrong ones, so check the keyboard \
+                 layout and Caps Lock first."
+            ),
         }
     }
 }
@@ -130,13 +138,120 @@ pub fn classify_sudo_failure(stderr: &str) -> AuthFailure {
 /// trailing newline or carriage return the user's input picked up is not part of the
 /// password. On success the password is cached for later privileged commands (see
 /// [`cache_sudo_password`]).
+///
+/// Every front-end goes through the process-wide [`SudoGate`], so the TUI, the GUI and the
+/// web UI pause after the same number of wrong passwords.
 pub fn check_sudo_password(password: &str) -> Result<std::result::Result<(), AuthFailure>> {
     let password = password.trim_end_matches(['\r', '\n']);
-    let r = check_password_with("sudo", password)?;
+    let r = sudo_gate().check(|| check_password_with("sudo", password))?;
     if r.is_ok() {
         cache_sudo_password(password.to_string());
     }
     Ok(r)
+}
+
+/// Wrong passwords in a row before [`SudoGate`] pauses (one less than the usual
+/// `pam_faillock` `deny = 3`, so a pause comes before the account lock).
+pub const WRONG_IN_A_ROW: u32 = 2;
+/// How long [`SudoGate`] pauses.
+pub const PAUSE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Counts wrong sudo passwords and pauses checking after [`WRONG_IN_A_ROW`] of them, for
+/// [`PAUSE`]: a circuit breaker (church) on a clock passed in. Only a wrong password
+/// counts; a locked or refused account does not (retrying can't help it either), and a
+/// right one resets the count.
+pub struct SudoGate {
+    breaker: crate::resilience::CircuitBreaker,
+    clock: crate::resilience::SharedClock,
+    opened_at: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl std::fmt::Debug for SudoGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SudoGate")
+            .field("state", &self.breaker.state())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SudoGate {
+    /// A gate on `clock`.
+    pub fn new(clock: crate::resilience::SharedClock) -> Self {
+        use crate::resilience::{CircuitBreaker, CircuitBreakerConfig, CircuitState};
+        let breaker = CircuitBreaker::new(
+            CircuitBreakerConfig {
+                failure_threshold: WRONG_IN_A_ROW,
+                reset_timeout: PAUSE,
+                // After the pause one try; a wrong one pauses again at once.
+                half_open_success_threshold: 1,
+                half_open_max_calls: 1,
+            },
+            std::sync::Arc::clone(&clock),
+        );
+        let opened_at = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (at, c) = (
+            std::sync::Arc::clone(&opened_at),
+            std::sync::Arc::clone(&clock),
+        );
+        breaker.add_listener(move |_, new| {
+            if new == CircuitState::Open {
+                at.store(c.now_ms(), std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        Self {
+            breaker,
+            clock,
+            opened_at,
+        }
+    }
+
+    /// Run `check` (one sudo attempt) unless the gate is paused.
+    pub fn check(
+        &self,
+        check: impl Fn() -> Result<std::result::Result<(), AuthFailure>> + Send + Sync,
+    ) -> Result<std::result::Result<(), AuthFailure>> {
+        use crate::resilience::{Policy, Rejected, run_now};
+        // Only a wrong password is a failure for the breaker; anything else (accepted,
+        // a locked account, sudo not starting) passes through without counting.
+        struct Wrong;
+        let r: std::result::Result<Result<std::result::Result<(), AuthFailure>>, Rejected<Wrong>> =
+            run_now(self.breaker.execute(|| async {
+                match check() {
+                    Ok(Err(AuthFailure::WrongPassword)) => Err(Rejected::Failed(Wrong)),
+                    other => Ok(other),
+                }
+            }));
+        match r {
+            Ok(v) => v,
+            Err(Rejected::Failed(Wrong)) => Ok(Err(AuthFailure::WrongPassword)),
+            Err(_) => Ok(Err(AuthFailure::Paused(self.seconds_left()))),
+        }
+    }
+
+    /// Seconds until the next try is allowed (0 when not paused).
+    pub fn seconds_left(&self) -> u64 {
+        use crate::resilience::CircuitState;
+        if self.breaker.state() != CircuitState::Open {
+            return 0;
+        }
+        let pause = u64::try_from(PAUSE.as_millis()).unwrap_or(u64::MAX);
+        let since = self
+            .clock
+            .now_ms()
+            .saturating_sub(self.opened_at.load(std::sync::atomic::Ordering::SeqCst));
+        pause.saturating_sub(since).div_ceil(1000).max(1)
+    }
+
+    /// Wrong passwords counted in a row.
+    pub fn wrong_in_a_row(&self) -> u32 {
+        self.breaker.failures()
+    }
+}
+
+/// The gate all front-ends share in this process.
+pub fn sudo_gate() -> &'static SudoGate {
+    static GATE: OnceLock<SudoGate> = OnceLock::new();
+    GATE.get_or_init(|| SudoGate::new(crate::resilience::system_clock()))
 }
 
 /// [`check_sudo_password`] against any `sudo`-compatible program (tests pass a fake one,
@@ -177,6 +292,68 @@ pub fn authenticate_sudo(password: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gate_pauses_after_wrong_passwords_and_only_wrong_ones_count() {
+        let (clock, shared) = crate::resilience::manual_clock();
+        let gate = SudoGate::new(shared);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let answer = |a: std::result::Result<(), AuthFailure>| {
+            let calls = &calls;
+            move || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(a.clone())
+            }
+        };
+        // Locked / refused accounts don't count; neither does sudo failing to start.
+        assert_eq!(
+            gate.check(answer(Err(AuthFailure::LockedOut))).unwrap(),
+            Err(AuthFailure::LockedOut)
+        );
+        assert!(gate.check(|| Err(anyhow::anyhow!("no sudo"))).is_err());
+        assert_eq!(gate.wrong_in_a_row(), 0);
+        // Two wrong ones in a row pause: the third is not even asked.
+        for _ in 0..WRONG_IN_A_ROW {
+            assert_eq!(
+                gate.check(answer(Err(AuthFailure::WrongPassword))).unwrap(),
+                Err(AuthFailure::WrongPassword)
+            );
+        }
+        let before = calls.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            gate.check(answer(Ok(()))).unwrap(),
+            Err(AuthFailure::Paused(30))
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            before,
+            "sudo not run"
+        );
+        clock.advance_ms(29_500);
+        assert_eq!(gate.seconds_left(), 1);
+        assert!(AuthFailure::Paused(1).message().contains("1 s"));
+        // After the pause: one try. Wrong again pauses again at once.
+        clock.advance_ms(600);
+        assert_eq!(
+            gate.check(answer(Err(AuthFailure::WrongPassword))).unwrap(),
+            Err(AuthFailure::WrongPassword)
+        );
+        assert!(matches!(
+            gate.check(answer(Ok(()))).unwrap(),
+            Err(AuthFailure::Paused(_))
+        ));
+        // Right after the next pause: accepted, and the count starts over.
+        clock.advance_ms(30_001);
+        assert_eq!(gate.check(answer(Ok(()))).unwrap(), Ok(()));
+        assert_eq!(gate.wrong_in_a_row(), 0);
+        assert_eq!(gate.seconds_left(), 0);
+        assert_eq!(
+            gate.check(answer(Err(AuthFailure::WrongPassword))).unwrap(),
+            Err(AuthFailure::WrongPassword),
+            "one wrong after a success does not pause"
+        );
+        assert_eq!(gate.check(answer(Ok(()))).unwrap(), Ok(()));
+    }
 
     /// A fake `sudo` script: reads one line from stdin like `sudo -S -v`, then runs `body`.
     /// Never touches the real sudo, so no failed login counts towards `pam_faillock`.

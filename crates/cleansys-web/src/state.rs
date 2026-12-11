@@ -145,11 +145,6 @@ pub struct Snapshot {
     pub confirm_before_run: bool,
 }
 
-/// Wrong-password attempts allowed before a cool-down.
-const MAX_AUTH_FAILS: u32 = 3;
-/// How long further attempts are refused after [`MAX_AUTH_FAILS`] failures.
-const AUTH_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
-
 #[derive(Debug)]
 pub struct Inner {
     categories: Vec<CleanerCategory>,
@@ -163,8 +158,6 @@ pub struct Inner {
     is_root: bool,
     elevation_allowed: bool,
     sudo_ok: bool,
-    auth_fails: u32,
-    auth_locked_until: Option<std::time::Instant>,
     /// The disk usage browser (`/usage`), behind its own lock: a delete in it may take a
     /// while and must not hold up every other page.
     usage: Arc<Mutex<Option<cleansys_core::engine::usage::Browser>>>,
@@ -206,8 +199,6 @@ impl Shared {
             is_root: check_root(),
             elevation_allowed: false,
             sudo_ok: false,
-            auth_fails: 0,
-            auth_locked_until: None,
             usage: Arc::new(Mutex::new(None)),
             usage_deletes: false,
         })))
@@ -412,38 +403,24 @@ impl Shared {
     /// `Ok(true)` = accepted, `Ok(false)` = wrong password, `Err` = unavailable / locked out.
     pub fn authenticate(&self, password: &str) -> Result<bool, String> {
         {
-            let mut g = self.lock();
+            let g = self.lock();
             if !g.elevation_allowed || g.is_root {
                 return Err("password entry is not available on this server".into());
             }
-            if let Some(until) = g.auth_locked_until {
-                if std::time::Instant::now() < until {
-                    return Err("too many wrong passwords — wait a moment and retry".into());
-                }
-                g.auth_locked_until = None;
-                g.auth_fails = 0;
-            }
         }
+        // Wrong passwords are counted (and paused after) by the core's sudo gate, the same
+        // one the TUI and the GUI use.
         let result =
             cleansys_core::check_sudo_password(password).map_err(|e| format!("sudo: {e}"))?;
-        let mut g = self.lock();
-        let ok = result.is_ok();
-        if let Err(why) = result
-            && why != cleansys_core::AuthFailure::WrongPassword
-        {
-            // Locked out / not allowed: retrying cannot help, so say so (and do not count it).
-            return Err(why.message());
-        }
-        if ok {
-            g.sudo_ok = true;
-            g.auth_fails = 0;
-        } else {
-            g.auth_fails += 1;
-            if g.auth_fails >= MAX_AUTH_FAILS {
-                g.auth_locked_until = Some(std::time::Instant::now() + AUTH_COOLDOWN);
+        match result {
+            Ok(()) => {
+                self.lock().sudo_ok = true;
+                Ok(true)
             }
+            Err(cleansys_core::AuthFailure::WrongPassword) => Ok(false),
+            // Paused, locked out, not allowed: say so (retrying now cannot help).
+            Err(why) => Err(why.message()),
         }
-        Ok(ok)
     }
 
     /// Force the sudo-authenticated flag (tests).
