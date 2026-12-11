@@ -33,7 +33,7 @@ where
         }
         let level: Vec<(Option<T>, Vec<PathBuf>)> =
             frontier.par_iter().map(|d| visit(d, depth)).collect();
-        frontier = Vec::new();
+        frontier.clear();
         for (hit, children) in level {
             found.extend(hit);
             frontier.extend(children);
