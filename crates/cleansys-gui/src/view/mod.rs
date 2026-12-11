@@ -29,6 +29,12 @@ use widgets::{
     progress_label, ring, surface_style,
 };
 
+/// The search box, for `⌘F` / `Ctrl+F`.
+pub const SEARCH_ID: &str = "cleaner-search";
+
+/// Scroll area of the disk usage browser (kept on the highlighted row).
+pub const USAGE_LIST_ID: &str = "usage-list";
+
 /// Render the full application view.
 pub fn view(state: &CleanSysGui) -> Element<'_, Message> {
     let c = state.colors();
@@ -171,6 +177,7 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
         &state.search,
     )
     .on_input(Message::SearchChanged)
+    .id(SEARCH_ID)
     .padding(8)
     .size(14)
     .width(Length::Fill);

@@ -150,9 +150,11 @@ pub fn shortcut(key: &Key, mods: Modifiers) -> Option<Message> {
         "0" => Some(Message::WindowReset),
         "=" | "+" => Some(Message::WindowScale(GROW_FACTOR)),
         "-" | "_" => Some(Message::WindowScale(1.0 / GROW_FACTOR)),
-        "r" | "R" => Some(Message::ScanAll),
+        // ⌘⇧R is "tick the recommended cleaners" (see `crate::keys`).
+        "r" | "R" if !mods.shift() => Some(Message::ScanAll),
         "." => Some(Message::StopScan),
-        "f" | "F" if mods.control() => Some(Message::ToggleFullscreen),
+        // ⌃⌘F on macOS only: elsewhere ⌘ *is* Ctrl, and Ctrl+F searches.
+        "f" | "F" if cfg!(target_os = "macos") && mods.control() => Some(Message::ToggleFullscreen),
         "m" | "M" if mods.shift() => Some(Message::ToggleMaximize),
         _ => None,
     }
@@ -321,10 +323,17 @@ mod tests {
             shortcut(&Key::Named(Named::F11), Modifiers::empty()),
             Some(Message::ToggleFullscreen)
         ));
-        assert!(matches!(
-            shortcut(&ch("f"), cmd() | Modifiers::CTRL),
-            Some(Message::ToggleFullscreen)
-        ));
+        if cfg!(target_os = "macos") {
+            assert!(matches!(
+                shortcut(&ch("f"), cmd() | Modifiers::CTRL),
+                Some(Message::ToggleFullscreen)
+            ));
+        } else {
+            assert!(
+                shortcut(&ch("f"), cmd()).is_none(),
+                "Ctrl+F is search, not full screen"
+            );
+        }
     }
 
     #[test]

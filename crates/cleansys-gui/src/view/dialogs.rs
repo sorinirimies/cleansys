@@ -461,28 +461,41 @@ pub(super) fn usage_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Eleme
         } else {
             label.into()
         };
+        let line = row![
+            text(format_size(n.bytes))
+                .size(12)
+                .color(c.text_secondary)
+                .width(Length::Fixed(80.0)),
+            iced::widget::progress_bar(0.0..=1.0, pct)
+                .length(Length::Fixed(110.0))
+                .girth(Length::Fixed(8.0)),
+            text(format!("{:>3.0}%", pct * 100.0))
+                .size(11)
+                .color(c.muted)
+                .width(Length::Fixed(40.0)),
+            container(name_el).width(Length::Fill),
+            button(text("🗑").size(12))
+                .padding([2, 8])
+                .style(action_button_style(c))
+                .on_press_maybe((!state.usage_deleting).then_some(Message::UsageDelete(i))),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        // The keyboard cursor (↑/↓, ↩ opens, ⌦ deletes).
+        let here = i == b.cursor;
         rows.push(
-            row![
-                text(format_size(n.bytes))
-                    .size(12)
-                    .color(c.text_secondary)
-                    .width(Length::Fixed(80.0)),
-                iced::widget::progress_bar(0.0..=1.0, pct)
-                    .length(Length::Fixed(110.0))
-                    .girth(Length::Fixed(8.0)),
-                text(format!("{:>3.0}%", pct * 100.0))
-                    .size(11)
-                    .color(c.muted)
-                    .width(Length::Fixed(40.0)),
-                container(name_el).width(Length::Fill),
-                button(text("🗑").size(12))
-                    .padding([2, 8])
-                    .style(action_button_style(c))
-                    .on_press_maybe((!state.usage_deleting).then_some(Message::UsageDelete(i))),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .into(),
+            container(line)
+                .padding([2, 6])
+                .style(move |_t: &iced::Theme| container::Style {
+                    background: here.then(|| c.surface_highlight.into()),
+                    border: iced::Border {
+                        color: if here { c.accent } else { Color::TRANSPARENT },
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..Default::default()
+                })
+                .into(),
         );
     }
     if let Some(n) = b.node.as_ref().filter(|n| n.hidden > 0) {
@@ -587,7 +600,16 @@ pub(super) fn usage_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Eleme
         content = content.push(text(m.clone()).size(13).color(c.accent));
     }
     content = content.push(rule::horizontal(1));
-    content = content.push(scrollable(column(rows).spacing(4)).height(Length::Fixed(340.0)));
+    content = content.push(
+        scrollable(column(rows).spacing(2))
+            .id(super::USAGE_LIST_ID)
+            .height(Length::Fixed(340.0)),
+    );
+    content = content.push(
+        text("↑/↓ move · ↩ open · ← up · ⌦ delete · Esc close")
+            .size(11)
+            .color(c.muted),
+    );
     content = content.push(row![
         button(text("Close"))
             .padding([8, 16])

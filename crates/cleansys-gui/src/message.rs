@@ -154,6 +154,12 @@ pub enum Message {
     ScheduleToggle(String),
     /// Delete the schedule with this id (asks for a second press).
     ScheduleDelete(String),
+    /// `Esc`: close the top dialog, else stop the scan, else clear the search.
+    Escape,
+    /// Put the cursor in the search box.
+    FocusSearch,
+    /// A key for the disk usage browser (ignored when it is closed).
+    UsageKey(crate::keys::UsageKey),
     /// Open the dashboard (what the last scan found, summed up).
     OpenOverview,
     /// Close the dashboard.

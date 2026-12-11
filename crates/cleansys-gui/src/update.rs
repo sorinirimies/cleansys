@@ -415,6 +415,15 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
             state.open_schedule();
             Task::none()
         }
+        Message::Escape => escape(state),
+        Message::FocusSearch => {
+            if state.is_running {
+                return Task::none();
+            }
+            iced::widget::operation::focus(crate::view::SEARCH_ID)
+                .chain(iced::widget::operation::select_all(crate::view::SEARCH_ID))
+        }
+        Message::UsageKey(k) => usage_key(state, k),
         Message::OpenOverview => {
             state.overview_open = true;
             Task::none()
@@ -1126,6 +1135,98 @@ fn request_preview(state: &mut CleanSysGui) -> Task<Message> {
     Task::batch(tasks)
 }
 
+/// `Esc`: close the dialog on top (in the order they are drawn), else stop the scan,
+/// else clear the search. A running clean is cancelled from its own button, never by Esc.
+fn escape(state: &mut CleanSysGui) -> Task<Message> {
+    if state.needs_password {
+        return update(state, Message::PasswordCancel);
+    }
+    if state.needs_admin_notice {
+        return update(state, Message::AdminNoticeAcknowledged);
+    }
+    if state.confirm_run_pending {
+        return update(state, Message::CancelRunRequest);
+    }
+    if state.schedule_open {
+        return if state.schedule_editing {
+            update(state, Message::ScheduleBack)
+        } else {
+            update(state, Message::CloseSchedule)
+        };
+    }
+    if let Some(b) = state.usage.as_mut() {
+        if b.pending.is_some() {
+            b.cancel_delete();
+            return Task::none();
+        }
+        return update(state, Message::CloseUsage);
+    }
+    if state.overview_open {
+        return update(state, Message::CloseOverview);
+    }
+    if state.settings_open {
+        return update(state, Message::CloseSettings);
+    }
+    if state.preview_open {
+        return update(state, Message::ClosePreview);
+    }
+    if state.board.is_scanning() {
+        return update(state, Message::StopScan);
+    }
+    if !state.search.is_empty() {
+        return update(state, Message::ClearSearch);
+    }
+    Task::none()
+}
+
+/// A key in the disk usage browser; ignored when it is closed or covered by a dialog.
+fn usage_key(state: &mut CleanSysGui, k: crate::keys::UsageKey) -> Task<Message> {
+    use crate::keys::UsageKey as K;
+    if state.needs_password || state.confirm_run_pending || state.schedule_open {
+        return Task::none();
+    }
+    let Some(b) = state.usage.as_mut() else {
+        return Task::none();
+    };
+    if b.pending.is_some() {
+        return match k {
+            K::Enter | K::Yes => update(state, Message::UsageConfirm),
+            K::No => update(state, Message::UsageCancel),
+            K::TogglePermanent => update(state, Message::UsageTogglePermanent),
+            _ => Task::none(),
+        };
+    }
+    match k {
+        K::Up | K::Down => {
+            b.move_cursor(if k == K::Up { -1 } else { 1 });
+            let len = b.children().len();
+            #[allow(clippy::cast_precision_loss)] // a row index, far below 2^24
+            let y = if len > 1 {
+                b.cursor as f32 / (len - 1) as f32
+            } else {
+                0.0
+            };
+            iced::widget::operation::snap_to(
+                crate::view::USAGE_LIST_ID,
+                iced::widget::scrollable::RelativeOffset { x: 0.0, y },
+            )
+        }
+        K::Enter => {
+            b.descend();
+            Task::none()
+        }
+        K::Back => {
+            b.ascend();
+            Task::none()
+        }
+        K::Delete if !state.usage_deleting => {
+            b.request_delete();
+            Task::none()
+        }
+        _ => Task::none(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1144,6 +1245,95 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("measuring never finished");
+    }
+
+    #[test]
+    fn escape_closes_the_top_dialog_first_then_stops_the_scan_then_clears_search() {
+        let mut state = CleanSysGui::new();
+        state.search = "gradle".into();
+        state.overview_open = true;
+        state.settings_open = true;
+        let _ = update(&mut state, Message::Escape);
+        assert!(
+            !state.overview_open && state.settings_open,
+            "the one drawn on top"
+        );
+        let _ = update(&mut state, Message::Escape);
+        assert!(!state.settings_open);
+        let _ = update(&mut state, Message::ScanAll);
+        if state.board.is_scanning() {
+            let _ = update(&mut state, Message::Escape);
+            assert!(!state.board.is_scanning(), "then the scan stops");
+            assert_eq!(state.search, "gradle", "the search is kept meanwhile");
+        }
+        let _ = update(&mut state, Message::Escape);
+        assert!(state.search.is_empty(), "last, the search is cleared");
+        let _ = update(&mut state, Message::Escape); // nothing left: harmless
+    }
+
+    #[test]
+    fn escape_in_the_schedule_editor_goes_back_to_the_list_first() {
+        let mut state = CleanSysGui::new();
+        state.schedule_open = true;
+        state.schedule_editing = true;
+        let _ = update(&mut state, Message::Escape);
+        // Back to the list — or closed, when there are no schedules to list.
+        assert!(!state.schedule_editing);
+        if state.schedule_open {
+            let _ = update(&mut state, Message::Escape);
+        }
+        assert!(!state.schedule_open);
+    }
+
+    #[test]
+    fn usage_keys_move_open_go_up_and_delete_with_confirmation() {
+        use crate::keys::UsageKey as K;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("big")).unwrap();
+        std::fs::write(d.path().join("big/f"), vec![0u8; 90_000]).unwrap();
+        std::fs::write(d.path().join("small"), vec![0u8; 1_000]).unwrap();
+        let mut state = usage_state(d.path());
+        // Keys with the browser closed do nothing.
+        let mut closed = CleanSysGui::new();
+        let _ = update(&mut closed, Message::UsageKey(K::Delete));
+        assert!(closed.usage.is_none());
+
+        let _ = update(&mut state, Message::UsageKey(K::Down));
+        assert_eq!(state.usage.as_ref().unwrap().cursor, 1);
+        let _ = update(&mut state, Message::UsageKey(K::Up));
+        assert_eq!(state.usage.as_ref().unwrap().cursor, 0);
+        let _ = update(&mut state, Message::UsageKey(K::Enter));
+        assert!(state.usage.as_ref().unwrap().path.ends_with("big"));
+        let _ = update(&mut state, Message::UsageKey(K::Back));
+        assert_eq!(state.usage.as_ref().unwrap().path, d.path());
+
+        // ⌦ asks; n cancels; Esc cancels the question before it closes the browser.
+        let _ = update(&mut state, Message::UsageKey(K::Delete));
+        assert!(state.usage.as_ref().unwrap().pending.is_some());
+        let _ = update(&mut state, Message::UsageKey(K::No));
+        assert!(state.usage.as_ref().unwrap().pending.is_none());
+        let _ = update(&mut state, Message::UsageKey(K::Delete));
+        let _ = update(&mut state, Message::Escape);
+        assert!(state.usage.as_ref().is_some_and(|b| b.pending.is_none()));
+        // Arrows don't move while a delete is asked; p switches to permanent; y confirms.
+        let _ = update(&mut state, Message::UsageKey(K::Delete));
+        let _ = update(&mut state, Message::UsageKey(K::Down));
+        assert_eq!(state.usage.as_ref().unwrap().cursor, 0);
+        if cleansys_core::engine::trash::TRASH_SUPPORTED {
+            let _ = update(&mut state, Message::UsageKey(K::TogglePermanent));
+        }
+        assert_eq!(
+            state.usage.as_ref().unwrap().pending.as_ref().unwrap().mode,
+            cleansys_core::engine::trash::Mode::Permanent
+        );
+        let _ = update(&mut state, Message::UsageKey(K::Yes));
+        assert!(
+            state.usage_deleting,
+            "confirmed: the delete runs on a worker"
+        );
+        // Esc doesn't close the browser while it deletes.
+        let _ = update(&mut state, Message::Escape);
+        assert!(state.usage.is_some());
     }
 
     #[test]

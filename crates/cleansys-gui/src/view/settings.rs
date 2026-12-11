@@ -197,8 +197,25 @@ pub(super) fn settings_tab_body<'a>(
     ]
     .spacing(10);
 
+    let keys_section = column(
+        crate::keys::cheat_sheet()
+            .into_iter()
+            .map(|(k, what)| {
+                row![
+                    text(k).size(12).color(c.accent).width(Length::Fixed(130.0)),
+                    text(what).size(12).color(c.text_secondary),
+                ]
+                .spacing(10)
+                .into()
+            })
+            .collect::<Vec<_>>(),
+    )
+    .spacing(4);
+
     let mut col = column![
         window_section,
+        heading("Keyboard shortcuts"),
+        keys_section,
         heading("Scanning"),
         setting_row(
             &c,

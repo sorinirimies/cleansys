@@ -32,6 +32,9 @@ pub mod theme_selector;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+/// The app's keyboard shortcuts (mirroring the TUI's keys).
+pub mod keys;
+
 /// Window presets, resize shortcuts and the remembered size.
 pub mod window;
 
@@ -46,9 +49,9 @@ pub use view::view;
 /// Keyboard shortcuts, window resize events and the progress animation tick.
 pub fn subscription(state: &CleanSysGui) -> iced::Subscription<Message> {
     use iced::{Event, event, keyboard, window as win};
-    let events = event::listen_with(|event, _status, _id| match event {
+    let events = event::listen_with(|event, status, _id| match event {
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-            window::shortcut(&key, modifiers)
+            keys::shortcut(&key, modifiers, status == event::Status::Captured)
         }
         Event::Window(win::Event::Resized(size)) => {
             Some(Message::WindowResized(size.width, size.height))
