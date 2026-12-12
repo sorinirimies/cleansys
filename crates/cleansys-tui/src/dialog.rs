@@ -135,8 +135,8 @@ impl Dialog {
             )
             .style(
                 Style::default()
-                    .fg(t.foreground)
-                    .bg(t.background.unwrap_or_default()),
+                    .fg(crate::theme::popup_fg(t))
+                    .bg(crate::theme::popup_bg(t)),
             )
             .wrap(Wrap { trim: true })
             .render(rect, buf);
@@ -157,8 +157,8 @@ pub(crate) fn paint_background(t: &Theme, rect: Rect, buf: &mut Buffer) {
     Block::default()
         .style(
             Style::default()
-                .fg(t.foreground)
-                .bg(t.background.unwrap_or_default()),
+                .fg(crate::theme::popup_fg(t))
+                .bg(crate::theme::popup_bg(t)),
         )
         .render(rect, buf);
 }

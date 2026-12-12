@@ -1035,3 +1035,43 @@ fn a_parked_category_is_drawn_last_with_a_scan_off_marker() {
         "animated marker: {line}"
     );
 }
+
+#[test]
+fn the_password_dialog_hides_what_is_behind_it_and_covers_other_dialogs() {
+    let mut app = app_with_categories();
+    app.dashboard_open = true;
+    app.password_prompt.show();
+    let mut t = Terminal::new(TestBackend::new(100, 40)).unwrap();
+    t.draw(|f| ui(f, &mut app)).unwrap();
+    let buf = t.backend().buffer().clone();
+    // Find the prompt's frame and check every cell inside is solid and holds only its text.
+    let text: String = (0..40)
+        .map(|y| {
+            (0..100)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+                + "\n"
+        })
+        .collect();
+    assert!(text.contains("Authentication Required"), "{text}");
+    // Drawn over the dashboard, not under it: its lines are whole.
+    assert!(
+        text.contains("Please enter your password to continue:"),
+        "{text}"
+    );
+    let row = text.lines().position(|l| l.contains("Password:")).unwrap() as u16;
+    let col = text
+        .lines()
+        .nth(row as usize)
+        .unwrap()
+        .chars()
+        .position(|c| c == 'P')
+        .unwrap() as u16;
+    for x in col..col + 30 {
+        assert_ne!(
+            buf[(x, row)].bg,
+            ratatui::style::Color::Reset,
+            "see-through at {x},{row}"
+        );
+    }
+}

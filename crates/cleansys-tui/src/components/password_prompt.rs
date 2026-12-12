@@ -120,15 +120,7 @@ impl PasswordPrompt {
         let popup_width = 60.min(area.width.saturating_sub(4));
         let popup_height = 12.min(area.height.saturating_sub(4));
 
-        let popup_x = (area.width.saturating_sub(popup_width)) / 2;
-        let popup_y = (area.height.saturating_sub(popup_height)) / 2;
-
-        let popup_area = Rect {
-            x: popup_x,
-            y: popup_y,
-            width: popup_width,
-            height: popup_height,
-        };
+        let popup_area = crate::dialog::fit(area, popup_width, popup_height);
 
         // Create the popup content
         let mut lines = vec![
@@ -185,12 +177,16 @@ impl PasswordPrompt {
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(crate::theme::th().warning)),
             )
+            .style(
+                Style::default()
+                    .bg(crate::theme::popup_bg(&crate::theme::th()))
+                    .fg(crate::theme::popup_fg(&crate::theme::th())),
+            )
             .wrap(Wrap { trim: true });
 
-        // Clear the area behind the popup
-        let clear_block =
-            Block::default().style(Style::default().bg(crate::theme::bg(&crate::theme::th())));
-        f.render_widget(clear_block, popup_area);
+        // Wipe what is behind (characters too, not just colours) and paint a solid
+        // background, so nothing of the screen shows through the dialog.
+        crate::render::clear_popup(f, popup_area);
 
         // Render the popup
         f.render_widget(popup, popup_area);

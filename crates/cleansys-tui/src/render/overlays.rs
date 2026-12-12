@@ -866,8 +866,8 @@ pub(super) fn render_theme_picker(f: &mut Frame, app: &App, area: Rect) {
         .border_style(Style::default().fg(t.accent))
         .style(
             Style::default()
-                .bg(t.surface.unwrap_or_else(|| crate::theme::bg(&t)))
-                .fg(t.foreground),
+                .bg(crate::theme::popup_bg(&t))
+                .fg(crate::theme::popup_fg(&t)),
         );
     let list = List::new(items)
         .block(block)
@@ -898,7 +898,30 @@ mod popup_tests {
         use ratatui::{Terminal, backend::TestBackend};
         let mut t = Terminal::new(TestBackend::new(20, 6)).unwrap();
         t.draw(|f| clear_popup(f, Rect::new(2, 1, 10, 3))).unwrap();
-        let bg = crate::theme::bg(&crate::theme::th());
+        let bg = crate::theme::popup_bg(&crate::theme::th());
         assert_eq!(t.backend().buffer()[(3, 2)].bg, bg);
+        assert_ne!(bg, Color::Reset, "a dialog is never see-through");
+    }
+
+    #[test]
+    fn popup_colours_are_solid_even_for_themes_that_keep_the_terminal_background() {
+        let mut t = tui_nuances::Theme {
+            background: None,
+            surface: None,
+            foreground: Color::Reset,
+            ..tui_nuances::Theme::default()
+        };
+        assert_ne!(crate::theme::popup_bg(&t), Color::Reset);
+        assert_ne!(
+            crate::theme::popup_fg(&t),
+            Color::Reset,
+            "readable on the solid background"
+        );
+        t.background = Some(Color::Rgb(1, 2, 3));
+        assert_eq!(
+            crate::theme::popup_bg(&t),
+            Color::Rgb(1, 2, 3),
+            "the theme's own wins"
+        );
     }
 }

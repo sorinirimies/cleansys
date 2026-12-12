@@ -71,11 +71,6 @@ pub fn ui(f: &mut Frame, app: &mut App) {
 
     render_footer(f, app, chunks[2]);
 
-    // Render password prompt as overlay if visible
-    if app.password_prompt.is_visible() {
-        app.password_prompt.render(f, f.area());
-    }
-
     if app.needs_admin_notice {
         render_admin_notice(f, f.area());
     } else if app.awaiting_run_confirmation {
@@ -96,6 +91,11 @@ pub fn ui(f: &mut Frame, app: &mut App) {
         crate::charts::render_dashboard(f, app, f.area());
     } else if app.detail_open {
         crate::charts::render_detail(f, app, f.area());
+    }
+
+    // The password prompt is modal: drawn last, over any other dialog.
+    if app.password_prompt.is_visible() {
+        app.password_prompt.render(f, f.area());
     }
 }
 

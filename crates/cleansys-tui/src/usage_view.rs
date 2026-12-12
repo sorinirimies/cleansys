@@ -147,7 +147,11 @@ fn render_confirm(f: &mut Frame, p: &PendingDelete, area: Rect) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(if permanent { t.error } else { t.warning }))
-        .style(Style::default().bg(crate::theme::bg(&t)).fg(t.foreground));
+        .style(
+            Style::default()
+                .bg(crate::theme::popup_bg(&t))
+                .fg(crate::theme::popup_fg(&t)),
+        );
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     let mut lines = vec![

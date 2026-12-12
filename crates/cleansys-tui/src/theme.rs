@@ -157,6 +157,44 @@ pub fn bg(t: &Theme) -> ratatui::style::Color {
     t.background.unwrap_or_default()
 }
 
+/// Background of a dialog: always a real colour, never the terminal's own (`Reset`).
+/// Themes like `Default` keep the terminal background on the main screen; with a
+/// translucent terminal a dialog drawn on `Reset` lets the screen show through. So:
+/// the theme's background, else its surface, else a solid one matching the OS
+/// light/dark setting (what the terminal most likely follows).
+pub fn popup_bg(t: &Theme) -> ratatui::style::Color {
+    use ratatui::style::Color;
+    let solid = |c: Option<Color>| c.filter(|c| *c != Color::Reset);
+    solid(t.background)
+        .or_else(|| solid(t.surface))
+        .unwrap_or_else(|| fallback_popup(cleansys_core::system_dark_cached().unwrap_or(true)).0)
+}
+
+/// Text colour for [`popup_bg`]: the theme's, unless it is the terminal's own while the
+/// dialog uses the fallback background (then it must contrast with that background).
+pub fn popup_fg(t: &Theme) -> ratatui::style::Color {
+    use ratatui::style::Color;
+    let theme_bg = [t.background, t.surface]
+        .into_iter()
+        .flatten()
+        .any(|c| c != Color::Reset);
+    if theme_bg || t.foreground != Color::Reset {
+        t.foreground
+    } else {
+        fallback_popup(cleansys_core::system_dark_cached().unwrap_or(true)).1
+    }
+}
+
+/// Solid dialog background and text for a dark or light desktop.
+fn fallback_popup(dark: bool) -> (ratatui::style::Color, ratatui::style::Color) {
+    use ratatui::style::Color;
+    if dark {
+        (Color::Rgb(24, 24, 30), Color::Rgb(230, 230, 235))
+    } else {
+        (Color::Rgb(250, 250, 250), Color::Rgb(30, 30, 35))
+    }
+}
+
 /// Picker entries: `System` first, then every theme. Entry `0` is "follow system";
 /// entry `n + 1` is theme `n`.
 pub fn picker_len() -> usize {

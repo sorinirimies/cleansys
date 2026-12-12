@@ -592,8 +592,8 @@ pub(crate) fn popup(
         .border_style(Style::default().fg(th().accent))
         .style(
             Style::default()
-                .bg(crate::theme::bg(&th()))
-                .fg(th().foreground),
+                .bg(crate::theme::popup_bg(&th()))
+                .fg(crate::theme::popup_fg(&th())),
         );
     let inner = block.inner(rect);
     f.render_widget(block, rect);

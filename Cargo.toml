@@ -72,7 +72,6 @@ tempfile   = "3.27"
 
 # Internal crates
 cleansys-core = { path = "crates/cleansys-core", version = "0.27.0" }
-cleansys-fleet = { path = "crates/cleansys-fleet", version = "0.27.0" }
 
 [workspace.lints.rust]
 # FFI (libc, the Windows shell, AppKit) needs unsafe: each use allows it with a reason.
