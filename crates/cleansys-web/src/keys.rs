@@ -241,8 +241,7 @@ mod tests {
             SHORTCUTS
                 .iter()
                 .find(|s| s.keys.contains(&k))
-                .map(|s| s.what)
-                .unwrap_or_default()
+                .map_or("", |s| s.what)
         };
         assert!(label("D").contains("Dashboard"));
         assert!(label("U").contains("Disk usage"));

@@ -1,4 +1,4 @@
-//! Agents and controllers over church-actor's in-memory network: what the fleet promises,
+//! Machines and controllers over church-actor's in-memory network: what the fleet promises,
 //! with frames lost and repeated, several controllers and a stranger without the key.
 #![allow(clippy::unwrap_used, reason = "test helpers: a failure should panic")]
 
@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use church_actor::{Authenticated, MemoryNetwork, NodeId};
 use cleansys_core::Risk;
-use cleansys_fleet::agent::{Policy, Runner};
 use cleansys_fleet::fleet::{Fleet, Reached, serve};
 use cleansys_fleet::protocol::{Answer, Ask, CleanerReport, Selection};
+use cleansys_fleet::service::{Policy, Runner};
 
 const KEY: &[u8] = b"a test key of at least thirty-two bytes!";
 const WAIT: Duration = Duration::from_secs(10);
