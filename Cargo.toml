@@ -13,7 +13,7 @@ version    = "0.27.0"
 edition    = "2024"
 rust-version = "1.90"
 authors    = ["Sorin Albu-Irimies <sorinirimies@gmail.com>"]
-license    = "MIT"
+license    = "GPL-3.0-or-later"
 repository = "https://github.com/sorinirimies/cleansys"
 
 # ── Shared dependency versions ─────────────────────────────────────────────────

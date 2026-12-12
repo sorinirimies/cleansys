@@ -74,7 +74,7 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "System cleaner for caches, build output and disk hogs: terminal UI, desktop GUI, web UI";
     homepage = "https://github.com/sorinirimies/cleansys";
-    license = lib.licenses.mit;
+    license = lib.licenses.gpl3Plus;
     mainProgram = "cleansys";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };

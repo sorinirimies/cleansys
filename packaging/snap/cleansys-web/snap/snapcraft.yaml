@@ -7,7 +7,7 @@ summary: Local web UI of the CleanSys system cleaner
 description: |
   The CleanSys web UI: serves the same cleaners, sizes, scheduler and safety rules
   as the terminal UI on http://127.0.0.1:3000, without any JavaScript.
-license: MIT
+license: GPL-3.0+
 grade: stable
 confinement: classic
 title: CleanSys web
