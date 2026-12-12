@@ -1,4 +1,4 @@
-//! The service: an actor on each machine that answers [`Question`]s.
+//! The agent: an actor on each machine that answers [`Question`]s.
 //!
 //! It handles **one question at a time** (an actor's mailbox), so two controllers can
 //! never run two cleans on one machine at once. What it may do is its own
@@ -204,20 +204,20 @@ impl std::fmt::Debug for Asked {
 }
 
 /// The actor: answers one question at a time; the engine runs on a blocking thread.
-pub struct Service {
+pub struct Agent {
     policy: Arc<Policy>,
     runner: Arc<dyn Runner>,
 }
 
-impl std::fmt::Debug for Service {
+impl std::fmt::Debug for Agent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Service")
+        f.debug_struct("Agent")
             .field("policy", &self.policy)
             .finish_non_exhaustive()
     }
 }
 
-impl Service {
+impl Agent {
     pub fn new(policy: Policy, runner: Arc<dyn Runner>) -> Self {
         Self {
             policy: Arc::new(policy),
@@ -226,7 +226,7 @@ impl Service {
     }
 }
 
-impl Actor for Service {
+impl Actor for Agent {
     type Message = Asked;
 
     async fn handle(&mut self, m: Asked, _: &Context<Asked>) {

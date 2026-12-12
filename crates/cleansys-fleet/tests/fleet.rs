@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use church_actor::{Authenticated, MemoryNetwork, NodeId};
 use cleansys_core::Risk;
+use cleansys_fleet::agent::{Policy, Runner};
 use cleansys_fleet::fleet::{Fleet, Reached, serve};
 use cleansys_fleet::protocol::{Answer, Ask, CleanerReport, Selection};
-use cleansys_fleet::service::{Policy, Runner};
 
 const KEY: &[u8] = b"a test key of at least thirty-two bytes!";
 const WAIT: Duration = Duration::from_secs(10);

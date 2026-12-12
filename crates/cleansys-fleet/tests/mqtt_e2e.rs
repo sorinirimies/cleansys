@@ -1,5 +1,5 @@
 //! The real `cleansys-fleet` binary over a real MQTT broker (started in this process):
-//! a service with its own (empty, sandboxed) home, a controller that asks it, and one
+//! an agent with its own (empty, sandboxed) home, a controller that asks it, and one
 //! without the key. Nothing outside the temporary directories is read or deleted.
 #![allow(clippy::unwrap_used, reason = "test helpers: a failure should panic")]
 
@@ -58,21 +58,21 @@ async fn a_machine_and_a_controller_talk_through_a_broker_and_a_stranger_cannot(
     let broker_at = format!("127.0.0.1:{}", broker.bound_port().expect("a port"));
 
     let dir = tempfile::tempdir().unwrap();
-    let (machine_home, ctl_home) = (dir.path().join("service"), dir.path().join("ctl"));
+    let (machine_home, ctl_home) = (dir.path().join("agent"), dir.path().join("ctl"));
     let key = dir.path().join("fleet.key");
     let out = run(cmd(&ctl_home).args(["key", "--key-file"]).arg(&key));
     assert!(out.contains("New fleet key"), "{out}");
-    // Something for the service to find: a stale Rust build folder in its own home.
+    // Something for the agent to find: a stale Rust build folder in its own home.
     let target = machine_home.join("Projects/p/target");
     std::fs::create_dir_all(&target).unwrap();
     std::fs::write(machine_home.join("Projects/p/Cargo.toml"), "[package]").unwrap();
     std::fs::write(target.join("blob"), vec![0u8; 64 * 1024]).unwrap();
 
     let (machine, ctl) = (unique("box"), unique("ctl"));
-    let mut service = Kill(
+    let mut agent = Kill(
         cmd(&machine_home)
             .args([
-                "serve",
+                "agent",
                 "--broker",
                 &broker_at,
                 "--name",
@@ -86,7 +86,7 @@ async fn a_machine_and_a_controller_talk_through_a_broker_and_a_stranger_cannot(
             .unwrap(),
     );
     let ask = |what: &str, extra: &[&str], k: &Path| {
-        // `status` polls while the service connects: short waits, so a service that never
+        // `status` polls while the agent connects: short waits, so an agent that never
         // comes up fails the test in seconds instead of hanging it.
         let wait = if what == "status" { "2" } else { "20" };
         let mut c = cmd(&ctl_home);
@@ -107,12 +107,12 @@ async fn a_machine_and_a_controller_talk_through_a_broker_and_a_stranger_cannot(
         .args(extra);
         run(&mut c)
     };
-    // The service connects in the background: ask until it answers.
+    // The agent connects in the background: ask until it answers.
     let mut status = String::new();
     for _ in 0..20 {
         assert!(
-            service.0.try_wait().is_ok_and(|s| s.is_none()),
-            "the service exited (a CLI change?)"
+            agent.0.try_wait().is_ok_and(|s| s.is_none()),
+            "the agent exited (a CLI change?)"
         );
         status = ask("status", &[], &key);
         if status.contains("\"answer\": \"hello\"") {
@@ -138,7 +138,7 @@ async fn a_machine_and_a_controller_talk_through_a_broker_and_a_stranger_cannot(
     let clean = ask("clean", &["--recommended"], &key);
     assert!(
         clean.contains("denied"),
-        "this service never allowed cleaning: {clean}"
+        "this agent never allowed cleaning: {clean}"
     );
     assert!(target.join("blob").exists(), "nothing deleted");
 
@@ -155,10 +155,10 @@ async fn a_machine_and_a_controller_talk_through_a_broker_and_a_stranger_cannot(
     )
     .unwrap();
     let cleaner = unique("cleaner");
-    let mut service2 = Kill(
+    let mut agent2 = Kill(
         cmd(&cleaner_home)
             .args([
-                "serve",
+                "agent",
                 "--broker",
                 &broker_at,
                 "--name",
@@ -177,8 +177,8 @@ async fn a_machine_and_a_controller_talk_through_a_broker_and_a_stranger_cannot(
     let mut done = String::new();
     for _ in 0..20 {
         assert!(
-            service2.0.try_wait().is_ok_and(|s| s.is_none()),
-            "the second service exited"
+            agent2.0.try_wait().is_ok_and(|s| s.is_none()),
+            "the second agent exited"
         );
         let mut c = cmd(&ctl_home);
         c.args([

@@ -1,9 +1,9 @@
-//! `cleansys-fleet`: run the service on each machine, ask all of them from any one.
+//! `cleansys-fleet`: run the agent on each machine, ask all of them from any one.
 //!
 //! ```text
 //! cleansys-fleet key                         # once: make the shared key, copy it to every machine
-//! cleansys-fleet serve --broker mqtt.lan     # on every machine (read-only by default)
-//! cleansys-fleet serve --broker mqtt.lan --allow-clean --controller desk
+//! cleansys-fleet agent --broker mqtt.lan     # on every machine (read-only by default)
+//! cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk
 //! cleansys-fleet status --broker mqtt.lan --machines laptop,desk,nas
 //! cleansys-fleet scan   --broker mqtt.lan --machines laptop,desk --recommended
 //! cleansys-fleet clean  --broker mqtt.lan --machines laptop,desk --recommended
@@ -17,10 +17,10 @@ use anyhow::{Context, Result, bail};
 use church_actor::{Authenticated, MqttTransport, NodeId, mqtt_client::TlsOptions};
 use clap::{Args, Parser, Subcommand};
 use cleansys_core::{Risk, format_size};
+use cleansys_fleet::agent::{Engine, Policy};
 use cleansys_fleet::fleet::serve;
 use cleansys_fleet::fleet::{Fleet, Reached};
 use cleansys_fleet::protocol::{Answer, Ask, Selection};
-use cleansys_fleet::service::{Engine, Policy};
 
 /// Scan and clean all your machines from one place.
 #[derive(Debug, Parser)]
@@ -41,7 +41,7 @@ enum Command {
         force: bool,
     },
     /// Answer questions from controllers until stopped (run it on every machine).
-    Serve {
+    Agent {
         #[command(flatten)]
         net: Net,
         /// Allow cleaning (by the --controller nodes only). Without it: scan only.
@@ -306,7 +306,7 @@ async fn ask(a: &Ask_, what: Ask) -> Result<()> {
                 println!("{:<16} refused: {reason}", m.as_str());
             }
             Reached::Denied => println!(
-                "{:<16} not allowed: start its service with --allow-clean --controller {name}",
+                "{:<16} not allowed: start its agent with --allow-clean --controller {name}",
                 m.as_str()
             ),
             Reached::Unreachable(e) => println!("{:<16} unreachable ({e})", m.as_str()),
@@ -328,7 +328,7 @@ async fn main() -> Result<()> {
         Command::Key { key_file, force } => {
             new_key(&key_file.map_or_else(default_key_file, Ok)?, force)
         }
-        Command::Serve {
+        Command::Agent {
             net,
             allow_clean,
             controllers,
@@ -344,9 +344,9 @@ async fn main() -> Result<()> {
                 allow_clean,
                 max_risk: risk(&max_risk)?,
             };
-            let _service = serve(transport(&net, &name)?, policy, Arc::new(Engine));
+            let _agent = serve(transport(&net, &name)?, policy, Arc::new(Engine));
             eprintln!(
-                "cleansys service `{name}` on {}: {}",
+                "cleansys agent `{name}` on {}: {}",
                 net.broker,
                 if allow_clean {
                     format!(

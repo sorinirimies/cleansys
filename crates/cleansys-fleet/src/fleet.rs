@@ -1,4 +1,4 @@
-//! Nodes: a service on every machine, and controllers that ask all of them at once.
+//! Nodes: an agent on every machine, and controllers that ask all of them at once.
 //!
 //! Both are church-actor [`Node`]s on any [`Transport`] (MQTT between machines, an
 //! in-memory network in the tests). Delivery is at-least-once with de-duplication: a
@@ -12,8 +12,8 @@ use church_actor::{
 };
 use church_schedule::Schedule;
 
-use crate::protocol::{Answer, Ask, Json, Question, SERVICE};
-use crate::service::{Asked, Policy, Runner, Service, permitted};
+use crate::agent::{Agent, Asked, Policy, Runner, permitted};
+use crate::protocol::{AGENT, Answer, Ask, Json, Question};
 
 /// Settings for a fleet node: resends for a minute, frames up to 4 MiB (a report lists
 /// every cleaner of a machine).
@@ -27,34 +27,34 @@ pub fn node_config() -> NodeConfig {
     }
 }
 
-/// A running service: keep it alive as long as the machine should answer.
-pub struct ServiceHandle {
+/// A running agent: keep it alive as long as the machine should answer.
+pub struct AgentHandle {
     _node: NodeHandle,
     _actor: ActorHandle<Asked>,
 }
 
-impl std::fmt::Debug for ServiceHandle {
+impl std::fmt::Debug for AgentHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ServiceHandle").finish_non_exhaustive()
+        f.debug_struct("AgentHandle").finish_non_exhaustive()
     }
 }
 
-/// Start this machine's service on `transport`. Questions queue in a mailbox of 8; the
-/// service answers them one at a time.
-pub fn serve<T: Transport>(transport: T, policy: Policy, runner: Arc<dyn Runner>) -> ServiceHandle {
+/// Start this machine's agent on `transport`. Questions queue in a mailbox of 8; the
+/// agent answers them one at a time.
+pub fn serve<T: Transport>(transport: T, policy: Policy, runner: Arc<dyn Runner>) -> AgentHandle {
     let id = NodeId::new(&policy.name);
     let node = Node::new(id, transport, node_config());
     let gate = policy.clone();
-    let actor = spawn(Service::new(policy, runner), 8);
+    let actor = spawn(Agent::new(policy, runner), 8);
     node.expose_ask_if(
-        SERVICE,
+        AGENT,
         &actor.addr(),
         Json::<Question>::new(),
         Json::<Answer>::new(),
         move |from, q| permitted(&gate, from, q),
         |question, reply| Asked { question, reply },
     );
-    ServiceHandle {
+    AgentHandle {
         _node: node.start(),
         _actor: actor,
     }
@@ -108,7 +108,7 @@ impl<T: Transport> Fleet<T> {
         let asks = self.machines.iter().map(|m| {
             let asker =
                 self.node
-                    .remote_ask(m, SERVICE, Json::<Question>::new(), Json::<Answer>::new());
+                    .remote_ask(m, AGENT, Json::<Question>::new(), Json::<Answer>::new());
             let q = q.clone();
             let m = m.clone();
             async move {

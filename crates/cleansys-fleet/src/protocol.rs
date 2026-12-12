@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 /// Version of the questions and answers. Bump when their meaning changes.
 pub const PROTOCOL: u32 = 1;
 
-/// The name a machine's service is exposed under on its node.
-pub const SERVICE: &str = "cleansys";
+/// The name a machine's agent is exposed under on its node.
+pub const AGENT: &str = "cleansys";
 
 /// Which cleaners to run. Deliberately smaller than the CLI's selection: no `all`, no
-/// "ticked last time", and never a root cleaner (a service runs as its user).
+/// "ticked last time", and never a root cleaner (an agent runs as its user).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
     /// The recommended preset: safe, user-land cleaners.
@@ -91,7 +91,7 @@ pub struct Machine {
     /// Its node name.
     pub name: String,
     pub os: String,
-    /// cleansys version of the service.
+    /// cleansys version of the agent.
     pub version: String,
     pub disk_total: u64,
     pub disk_free: u64,
