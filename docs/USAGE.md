@@ -233,10 +233,27 @@ cleansys-fleet scan   --broker mqtt.lan --machines laptop,nas --recommended
 cleansys-fleet clean  --broker mqtt.lan --machines laptop,nas --recommended --name desk
 ```
 
+Keep the agent running with a systemd user unit (`~/.config/systemd/user/cleansys-fleet.service`,
+then `systemctl --user enable --now cleansys-fleet` and `loginctl enable-linger $USER`):
+
+```ini
+[Unit]
+Description=CleanSys fleet agent
+After=network-online.target
+
+[Service]
+ExecStart=%h/.cargo/bin/cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
 - Without the key a node can't even ask (HMAC-SHA256 on every frame).
 - Scanning is a dry run. Cleaning is off unless the machine itself says `--allow-clean --controller <name>`; a refused clean never reaches the engine.
 - Never a root cleaner, never above `--max-risk` (`safe`; `moderate` at most; `caution` is never run remotely).
 - One question at a time per machine (the agent is an actor), so two controllers never clean one machine at once; a question resent after a lost frame runs once.
+- An agent remembers the questions it answered in `~/.config/cleansys/fleet-seen.bin`: restarted while a controller still resends a clean, it does not run it twice.
 - A switched-off machine is reported as unreachable after `--wait` seconds; the others answer meanwhile. `--json` for scripts.
 
 ## More screenshots
