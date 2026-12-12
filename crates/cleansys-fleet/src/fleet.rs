@@ -40,10 +40,27 @@ impl std::fmt::Debug for AgentHandle {
 }
 
 /// Start this machine's agent on `transport`. Questions queue in a mailbox of 8; the
-/// agent answers them one at a time.
+/// agent answers them one at a time. The memory of questions already answered lives in RAM.
 pub fn serve<T: Transport>(transport: T, policy: Policy, runner: Arc<dyn Runner>) -> AgentHandle {
+    serve_with(transport, policy, runner, None)
+}
+
+/// [`serve`], remembering the questions already answered in `seen` (a file): an agent that
+/// restarts while a controller still resends a clean does not run that clean twice.
+pub fn serve_with<T: Transport>(
+    transport: T,
+    policy: Policy,
+    runner: Arc<dyn Runner>,
+    seen: Option<std::path::PathBuf>,
+) -> AgentHandle {
     let id = NodeId::new(&policy.name);
-    let node = Node::new(id, transport, node_config());
+    let config = NodeConfig {
+        dedupe_store: seen.map(|p| {
+            Arc::new(church_actor::FileDedupeStore::new(p)) as Arc<dyn church_actor::DedupeStore>
+        }),
+        ..node_config()
+    };
+    let node = Node::new(id, transport, config);
     let gate = policy.clone();
     let actor = spawn(Agent::new(policy, runner), 8);
     node.expose_ask_if(

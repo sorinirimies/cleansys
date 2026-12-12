@@ -39,12 +39,12 @@ glob        = "0.3"
 rayon       = "1.12"
 # Resilience patterns, sagas and an injectable clock (github.com/sorinirimies/church).
 # Default features off: no tokio in the core.
-church-resilience = { version = "0.8", default-features = false, features = ["std"] }
-church-saga       = { version = "0.8", default-features = false }
-church-clock      = { version = "0.8", default-features = false, features = ["std"] }
+church-resilience = { version = "0.9", default-features = false, features = ["std"] }
+church-saga       = { version = "0.9", default-features = false }
+church-clock      = { version = "0.9", default-features = false, features = ["std"] }
 # Fleet: actors and nodes over MQTT, frames signed with a shared key.
-church-actor      = { version = "0.8", features = ["mqtt", "auth"] }
-church-schedule   = { version = "0.8" }
+church-actor      = { version = "0.9", features = ["mqtt", "auth"] }
+church-schedule   = { version = "0.9" }
 
 # TUI (Ratatui)
 ratatui       = "0.30"

@@ -18,7 +18,7 @@ use church_actor::{Authenticated, MqttTransport, NodeId, mqtt_client::TlsOptions
 use clap::{Args, Parser, Subcommand};
 use cleansys_core::{Risk, format_size};
 use cleansys_fleet::agent::{Engine, Policy};
-use cleansys_fleet::fleet::serve;
+use cleansys_fleet::fleet::serve_with;
 use cleansys_fleet::fleet::{Fleet, Reached};
 use cleansys_fleet::protocol::{Answer, Ask, Selection};
 
@@ -344,7 +344,10 @@ async fn main() -> Result<()> {
                 allow_clean,
                 max_risk: risk(&max_risk)?,
             };
-            let _agent = serve(transport(&net, &name)?, policy, Arc::new(Engine));
+            let seen = cleansys_core::settings::settings_dir()
+                .ok()
+                .map(|d| d.join("fleet-seen.bin"));
+            let _agent = serve_with(transport(&net, &name)?, policy, Arc::new(Engine), seen);
             eprintln!(
                 "cleansys agent `{name}` on {}: {}",
                 net.broker,

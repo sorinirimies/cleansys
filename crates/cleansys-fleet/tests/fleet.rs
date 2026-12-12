@@ -214,3 +214,42 @@ async fn a_machine_that_is_off_is_reported_not_waited_for_forever() {
     let r = boss.ask_all(Ask::Hello, Duration::from_millis(500)).await;
     assert!(matches!(&r[0].1, Reached::Unreachable(_)), "{r:?}");
 }
+
+/// What a restarted agent remembers is church-actor's promise (its `dedupe_store` tests
+/// replay the same frames into a restarted node). Here: the agent really keeps that memory
+/// in the file, written when it answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_keeps_its_memory_of_answered_questions_in_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = dir.path().join("seen.bin");
+    let net = MemoryNetwork::new();
+    let laptop = Arc::new(Fake::default());
+    let _agent = cleansys_fleet::fleet::serve_with(
+        t(&net, "laptop", KEY),
+        policy("laptop", &["boss"]),
+        laptop.clone(),
+        Some(seen.clone()),
+    );
+    let boss = Fleet::new("boss", t(&net, "boss", KEY), ids(&["laptop"]));
+    assert!(!seen.exists());
+    let r = boss
+        .ask_all(
+            Ask::Clean {
+                selection: Selection::recommended(),
+            },
+            WAIT,
+        )
+        .await;
+    assert!(
+        matches!(&r[0].1, Reached::Answered(Answer::Report(_))),
+        "{r:?}"
+    );
+    let first = std::fs::read(&seen).expect("written when the question was taken");
+    assert!(!first.is_empty());
+    boss.ask_all(Ask::Hello, WAIT).await;
+    assert_ne!(
+        std::fs::read(&seen).unwrap(),
+        first,
+        "updated with every question"
+    );
+}

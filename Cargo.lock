@@ -947,9 +947,9 @@ dependencies = [
 
 [[package]]
 name = "church-actor"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0dbfc494fb9b8dc7257ab9101dbbd810f997d3737d8f243de56b46778d0f59d1"
+checksum = "3b1b38b74270406e0adbb29a15ac63d427c7f93b452fed6e7383cf1741479b04"
 dependencies = [
  "church-schedule",
  "church-stm",
@@ -961,15 +961,15 @@ dependencies = [
 
 [[package]]
 name = "church-clock"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd9c0894b87733139fb27f8eb516bb9a61cad405287531b6953127e3deededfb"
+checksum = "bdf3ee9ced377feff9d3f86a8145c3f33b0bb8240e738598dae2bba8c182be41"
 
 [[package]]
 name = "church-resilience"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a56a6f660b2b3890b588f98e02ed646ad6ef2e5576147fa044be5d45deda994"
+checksum = "e4cf6cd04753081adf241e801bce0363cfb087602749a410691952618cc8df0d"
 dependencies = [
  "async-lock",
  "church-clock",
@@ -981,27 +981,28 @@ dependencies = [
 
 [[package]]
 name = "church-saga"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8e8b1d220f75a28c41967bbfdc8dca65f58c51de55ffa9cf7619dbae9a6de83"
+checksum = "d77369eb89d9bccda4b460ba5a61eec4e098a65b0e2c68078c26436b7000018c"
 
 [[package]]
 name = "church-schedule"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc5481a8e5fb6104a8b01aca8895f12fdb1beca1d736d2f48128c68e55919842"
+checksum = "df5859fa92b34c574d6abc82f5c0885dbb806b881df6dede8499f9e188ec56b4"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "church-stm"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c53d89f6254f4ebb1c27a14fc53e68c376fe1d6e5b08a3b773621690c196029"
+checksum = "43fe696765ecbe780448ef49590f90c99194b55b2b24cf5cf9fd4fb5cb1982c5"
 dependencies = [
  "hashbrown 0.17.2",
  "loom",
+ "smallvec",
  "spin",
 ]
 
