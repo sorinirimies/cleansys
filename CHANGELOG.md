@@ -4,15 +4,79 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [0.27.1](https://github.com/sorinirimies/cleansys/compare/v0.27.0...v0.27.1) — 2026-12-13
+
+### ✨ Features
+
+- **fleet:** Clean all your machines — cleansys-fleet, an actor agent per machine over MQTT (church-actor) ([`4a0d122`](https://github.com/sorinirimies/cleansys/commit/4a0d122fbfb44fdda72e861e69c66df7160f2bac))
+- **web:** Keyboard shortcuts mirroring the TUI, with a ? help on every page ([`e39947c`](https://github.com/sorinirimies/cleansys/commit/e39947cc1c11701a4a71277b00d4b73a3559246f))
+- **gui:** Keyboard shortcuts mirroring the TUI ([`4878b6f`](https://github.com/sorinirimies/cleansys/commit/4878b6f5e8de42a2b33ba2c59f1b6be8d5f46ca9))
+- **dashboard:** One Overview in core; TUI D, GUI Overview dialog and web /dashboard draw it ([`2fe91d6`](https://github.com/sorinirimies/cleansys/commit/2fe91d6a5c11ad55b290ac50de40958beb5666a9))
+- **usage:** Disk usage browser in core, shared by TUI, GUI and web ([`04f09b5`](https://github.com/sorinirimies/cleansys/commit/04f09b529f835e11fb9e006711943dcc7eafcbb5))
+
+### 🐛 Bug fixes
+
+- **tui:** No emoji in the password dialog (terminals disagree on their width and cells overlap) ([`37b12de`](https://github.com/sorinirimies/cleansys/commit/37b12de47447c6c6306c4f048fbd7633a6a9fd0c))
+- **fuzz:** Schedule_parse follows the per-schedule cron API ([`d5b6638`](https://github.com/sorinirimies/cleansys/commit/d5b66382351e0360ab313a68566c8ee6d91363a9))
+- **fleet:** Church 0.9; the agent remembers answered questions in a file ([`114fb22`](https://github.com/sorinirimies/cleansys/commit/114fb2249fa3909902717344856297f6b208f627))
+- **tui:** Dialogs are never see-through; the password prompt wipes what is behind it ([`f3a36f0`](https://github.com/sorinirimies/cleansys/commit/f3a36f012bb7bed7b8af5ae421e5e8630ffe843a))
+- **core:** The running-apps check (ps / tasklist) has the 20 s limit too ([`ba2ffa1`](https://github.com/sorinirimies/cleansys/commit/ba2ffa15eedd4f15fefcb6b6329a8257b169b0e2))
+- **core:** Size and git-tracked caches are bounded church caches on an injectable clock ([`fe5b819`](https://github.com/sorinirimies/cleansys/commit/fe5b819c57b612147c4fd5d34f55183472c5b386))
+- **auth:** One sudo gate for TUI, GUI and web: pause 30 s after 2 wrong passwords (church circuit breaker) ([`8b7c092`](https://github.com/sorinirimies/cleansys/commit/8b7c0924d885283bbc426776b1dfdb6eef2f0240))
+- **schedule:** Installing, pausing and removing a schedule is all or nothing (church-saga) ([`170e573`](https://github.com/sorinirimies/cleansys/commit/170e57374a5b516f4c903422d249867663e44fed))
+- **scan:** Measuring commands give up after 20 s and a stuck program is not asked again ([`6bd94f3`](https://github.com/sorinirimies/cleansys/commit/6bd94f34c2d96f1135b7ec410953501bdf4735d8))
+- **web:** Bar percentages computed in u128 (huge sizes saturated to 1%) ([`43b96e9`](https://github.com/sorinirimies/cleansys/commit/43b96e9a4e135961af78c66c3b539cafe24b1751))
+
+### ⚡ Performance
+
+- **scan:** 3.7x faster full scan (2.24 s -> 0.60 s), 1.7x faster start ([`57fb631`](https://github.com/sorinirimies/cleansys/commit/57fb631e35d8707a0cf4077afc5ba07d25659fa2))
+- Shared scan results, non-blocking system theme, background TUI preview, redraw only on change ([`9bb5ab9`](https://github.com/sorinirimies/cleansys/commit/9bb5ab9881b187b5cdd6b0a8be7a4121bdb489dc))
+
+### ♻️ Refactor
+
+- **tui:** Use the tui-dialogs crate for confirm, password and delete dialogs ([`3965bc7`](https://github.com/sorinirimies/cleansys/commit/3965bc7fcce716ae28bf7ce07820d0c02dce431e))
+- **fleet:** Back to agent (cleansys-fleet agent); service was more confusing ([`2415dff`](https://github.com/sorinirimies/cleansys/commit/2415dff4cbd88ee12b5f9c61151e312e985b778b))
+- **fleet:** A service per machine (cleansys-fleet serve), not an agent ([`a1822da`](https://github.com/sorinirimies/cleansys/commit/a1822dae20f23ca058fe106200dc6ac4949a1a54))
+- **tui:** Split render.rs into render/{mod,overlays} ([`c1918e6`](https://github.com/sorinirimies/cleansys/commit/c1918e631e7995da03a7a9eaffc15f6fa728b2ea))
+- **gui:** Split view.rs into view/{mod,widgets,dialogs,schedule,settings} ([`1561e39`](https://github.com/sorinirimies/cleansys/commit/1561e39a5a8b4f5a33147c2108c3429d62fd9069))
+
+### 📚 Documentation
+
+- **fleet:** Run the agent as a systemd user unit; the answered-questions file ([`ea77e47`](https://github.com/sorinirimies/cleansys/commit/ea77e4758172c075277338688bce20493a4dc209))
+- Disk usage, dashboard, stop scan and background preview in every front-end; test guards; drop unused import ([`a9080e7`](https://github.com/sorinirimies/cleansys/commit/a9080e79837bcf8fae1a32f666d25f320f684d38))
+
+### 🧪 Tests
+
+- License identity follows the GPL-3.0-or-later manifest ([`4c7bfaf`](https://github.com/sorinirimies/cleansys/commit/4c7bfaf4348e1b933b75cc2adb05a1dab7bcc13e))
+- **core:** Unit tests for the cleaner spec (OS filter, risk note, per-OS templates, rejects) ([`0aacc12`](https://github.com/sorinirimies/cleansys/commit/0aacc12bc062cecbed6a4f04ac3a048046674bad))
+
+### 📦 Dependencies
+
+- Nightly cargo update 2026-12-12 ([`483fa49`](https://github.com/sorinirimies/cleansys/commit/483fa4943a795396078708bfad9ba481bf54317f))
+- Nightly cargo update 2026-12-11 ([`7016dae`](https://github.com/sorinirimies/cleansys/commit/7016dae4aecb281f64211f44af6bc541753d9f06))
+
+### 🔧 Chores
+
+- **license:** Relicense to GPL-3.0-or-later ([`e6b2f4a`](https://github.com/sorinirimies/cleansys/commit/e6b2f4a49f6f55331733785cc3c3d7e66667876a))
+- **core:** Clear the walk frontier instead of reallocating it (newest clippy) ([`30f1ce1`](https://github.com/sorinirimies/cleansys/commit/30f1ce1a81b7a1ac3d8c410639765f3145549546))
+
 ## [0.27.0](https://github.com/sorinirimies/cleansys/compare/v0.26.0...v0.27.0) — 2026-12-10
 
 ### ✨ Features
 
-- **schedule:** Multiple schedules with list, edit, pause/resume and delete in CLI, TUI, GUI and web ([`c74888f`](https://github.com/sorinirimies/cleansys/commit/c74888f2b44b499823eb3043382de89bedd1ac8d))
+- **schedule:** Multiple schedules with list, edit, pause/resume and delete in CLI, TUI, GUI and web ([`0a64537`](https://github.com/sorinirimies/cleansys/commit/0a64537eb3eff017ed8c78d083046e7f781ef490))
+
+### 🐛 Bug fixes
+
+- **tui:** Schedule overlay never reads real schedules when persist is off ([`bdc453f`](https://github.com/sorinirimies/cleansys/commit/bdc453fc2ac3454d841917800a17b650ed58ff02))
 
 ### 📚 Documentation
 
 - README, USAGE and schedule demo show hourly and every-N-minutes ([`e7f14d7`](https://github.com/sorinirimies/cleansys/commit/e7f14d73342c6bfaa8ab23295f51198c0b1809d9))
+
+### 📦 Dependencies
+
+- Nightly cargo update 2026-12-10 ([`fd75b30`](https://github.com/sorinirimies/cleansys/commit/fd75b305ea46677670e0198504a6562f07f254c9))
 
 ## [0.26.0](https://github.com/sorinirimies/cleansys/compare/v0.25.4...v0.26.0) — 2026-12-09
 
