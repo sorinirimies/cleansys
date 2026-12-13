@@ -133,7 +133,7 @@ impl PasswordPrompt {
         if let Some(error) = &self.error_message {
             lines.push(Line::raw(""));
             lines.push(Line::styled(
-                format!("❌ {error}"),
+                format!("✖ {error}"),
                 Style::default().fg(th.error),
             ));
         }
@@ -141,7 +141,7 @@ impl PasswordPrompt {
             .theme(crate::theme::dialog_theme(&th))
             .tone(Tone::Warning)
             .message(
-                "🔒 System Cleaner Authentication\n\nSystem cleaners require root privileges to \
+                "System Cleaner Authentication\n\nSystem cleaners require root privileges to \
                  clean system files.\nPlease enter your password to continue:",
             )
             .lines(lines)
