@@ -38,6 +38,7 @@ fn sandbox() -> &'static Sandbox {
         unsafe {
             std::env::set_var("HOME", &root);
             std::env::set_var("USERPROFILE", &root);
+            std::env::set_var("CLEANSYS_HOME", &root);
             std::env::set_var("TMPDIR", root.join("tmp"));
             std::env::set_var("XDG_CACHE_HOME", root.join("xdg-cache"));
             std::env::set_var("XDG_CONFIG_HOME", root.join("xdg-config"));
