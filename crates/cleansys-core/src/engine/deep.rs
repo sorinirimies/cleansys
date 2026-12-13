@@ -682,7 +682,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         write(&d.path().join("new.bin"), 2000);
         let mut q = query(d.path());
-        q.min_age = Duration::from_secs(30 * 86_400);
+        q.min_age = Duration::from_hours(720);
         assert!(find_files(&q, &EngineConfig::default()).is_empty());
     }
 

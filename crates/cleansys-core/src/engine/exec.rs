@@ -1351,7 +1351,7 @@ mod tests {
         let fresh = d.path().join("fresh.tmp");
         write(&old, 10);
         write(&fresh, 10);
-        let three_days_ago = SystemTime::now() - Duration::from_secs(3 * 86_400);
+        let three_days_ago = SystemTime::now() - Duration::from_hours(72);
         fs::File::options()
             .write(true)
             .open(&old)
@@ -1383,7 +1383,7 @@ mod tests {
         std::os::unix::fs::symlink(&used, root.join("current")).unwrap();
         write(&used.join("release"), 1);
         write(&spare.join("release"), 1);
-        let old = SystemTime::now() - Duration::from_secs(400 * 86_400);
+        let old = SystemTime::now() - Duration::from_hours(9600);
         let times = fs::FileTimes::new().set_modified(old).set_accessed(old);
         for p in [&used, &spare, &used.join("release"), &spare.join("release")] {
             set_times_of(p, times);
@@ -1435,7 +1435,7 @@ mod tests {
         let tool = d.path().join("tool-1.0");
         fs::create_dir_all(tool.join("bin")).unwrap();
         write(&tool.join("bin/run"), 10);
-        let old = SystemTime::now() - Duration::from_secs(200 * 86_400);
+        let old = SystemTime::now() - Duration::from_hours(4800);
         let times = fs::FileTimes::new().set_modified(old).set_accessed(old);
         // The directories look idle, the binary inside was just used.
         for dir in [tool.join("bin"), tool.clone()] {
@@ -1471,7 +1471,7 @@ mod tests {
     fn unused_runtime_cleaner_keeps_selected_and_recent_versions_end_to_end() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("sdk");
-        let old = SystemTime::now() - Duration::from_secs(300 * 86_400);
+        let old = SystemTime::now() - Duration::from_hours(7200);
         let times = fs::FileTimes::new().set_modified(old).set_accessed(old);
         // nvm layout: versions/node/<v>, alias/default names the selected one.
         for v in ["v18.0.0", "v20.0.0", "v22.0.0"] {
@@ -1821,7 +1821,7 @@ preview_args = ["-c", "{preview}"]
         let proj = d.path().join("projects/app");
         write(&proj.join("package.json"), 1);
         fs::write(proj.join(".nvmrc"), "18\n").unwrap();
-        let old = SystemTime::now() - Duration::from_secs(400 * 86_400);
+        let old = SystemTime::now() - Duration::from_hours(9600);
         let times = fs::FileTimes::new().set_modified(old).set_accessed(old);
         for v in ["v16.0.0", "v18.20.0"] {
             let dir = home.join(format!("node/{v}"));
