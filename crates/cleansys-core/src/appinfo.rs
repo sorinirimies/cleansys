@@ -120,7 +120,7 @@ mod tests {
         assert!(title().starts_with("CleanSys v"));
         assert_eq!(GITHUB_PROFILE, format!("https://github.com/{GITHUB_USER}"));
         assert!(REPO_URL.starts_with(GITHUB_PROFILE), "{REPO_URL}");
-        assert_eq!(LICENSE, "GPL-3.0-or-later");
+        assert_eq!(LICENSE, "MIT");
     }
 
     #[test]
@@ -137,7 +137,7 @@ mod tests {
             assert!(rows.iter().any(|(l, _)| *l == label), "missing {label}");
         }
         assert!(rows.iter().any(|(_, v)| is_link(v)));
-        assert!(!is_link("GPL-3.0-or-later"));
+        assert!(!is_link("MIT"));
         assert!(issues_url().ends_with("/issues") && releases_url().ends_with("/releases"));
     }
 }

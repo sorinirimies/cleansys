@@ -29,7 +29,7 @@ export const APP = {
     bundle_id: "com.sorinirimies.cleansys",
     maintainer: "Sorin Albu-Irimies <sorinirimies@gmail.com>",
     homepage: "https://github.com/sorinirimies/cleansys",
-    license: GPL-3.0-or-later,
+    license: "MIT OR Apache-2.0",
     categories: [
         System,
         Utility

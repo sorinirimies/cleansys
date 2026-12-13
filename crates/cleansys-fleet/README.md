@@ -47,4 +47,4 @@ Tests run agents and controllers over church-actor's in-memory network (with los
 repeated frames, two controllers at once, a stranger with another key) and the real
 binary over a real broker started in the test, in sandboxed homes.
 
-GPL-3.0-or-later.
+MIT.

@@ -10,7 +10,7 @@ use ../ci/stores.nu *
 use ../ci/push_manifest.nu [remote_url commit_message files_under]
 
 def app [] {
-    {id: "demo", title: "Demo", summary: "A demo app: does demo things", maintainer: "Me <me@example.com>", homepage: "https://github.com/me/demo", license: "GPL-3.0-or-later"}
+    {id: "demo", title: "Demo", summary: "A demo app: does demo things", maintainer: "Me <me@example.com>", homepage: "https://github.com/me/demo", license: "MIT"}
 }
 
 def bins [] {

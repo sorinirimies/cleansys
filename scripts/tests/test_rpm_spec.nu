@@ -8,7 +8,7 @@ use ../project.nu [APP BINS]
 use ../ci/rpm_spec.nu *
 
 def app [] {
-    {id: "demo", title: "Demo", summary: "A demo", maintainer: "Me <me@example.com>", homepage: "https://github.com/me/demo", license: "GPL-3.0-or-later", categories: [Development], desktop_ids: {demo: "io.me.Demo"}, icon: "io.me.Demo"}
+    {id: "demo", title: "Demo", summary: "A demo", maintainer: "Me <me@example.com>", homepage: "https://github.com/me/demo", license: "MIT", categories: [Development], desktop_ids: {demo: "io.me.Demo"}, icon: "io.me.Demo"}
 }
 
 def bins [] {

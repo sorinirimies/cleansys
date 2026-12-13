@@ -9,7 +9,7 @@
 [![TUI Downloads](https://img.shields.io/crates/d/cleansys?label=TUI%20downloads)](https://crates.io/crates/cleansys)
 [![GUI Downloads](https://img.shields.io/crates/d/cleansys-gui?label=GUI%20downloads)](https://crates.io/crates/cleansys-gui)
 [![Web Downloads](https://img.shields.io/crates/d/cleansys-web?label=Web%20downloads)](https://crates.io/crates/cleansys-web)
-[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
 [![CI](https://github.com/sorinirimies/cleansys/actions/workflows/ci.yml/badge.svg)](https://github.com/sorinirimies/cleansys/actions/workflows/ci.yml)
 [![Audit](https://github.com/sorinirimies/cleansys/actions/workflows/security.yml/badge.svg)](https://github.com/sorinirimies/cleansys/actions/workflows/security.yml)
 [![Fuzz](https://github.com/sorinirimies/cleansys/actions/workflows/fuzz.yml/badge.svg)](https://github.com/sorinirimies/cleansys/actions/workflows/fuzz.yml)
@@ -166,4 +166,4 @@ Pull requests are welcome; a new cleaner is usually just a TOML entry ([how](doc
 
 ## 📄 License
 
-GPL-3.0-or-later — see [LICENSE](LICENSE). Links: [repository](https://github.com/sorinirimies/cleansys) · [downloads](https://github.com/sorinirimies/cleansys/releases/latest) · [crates.io](https://crates.io/crates/cleansys) · [docs.rs](https://docs.rs/cleansys)
+MIT — see [LICENSE](LICENSE). Links: [repository](https://github.com/sorinirimies/cleansys) · [downloads](https://github.com/sorinirimies/cleansys/releases/latest) · [crates.io](https://crates.io/crates/cleansys) · [docs.rs](https://docs.rs/cleansys)

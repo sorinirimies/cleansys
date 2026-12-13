@@ -14,7 +14,7 @@ def app [] {
     {
         id: "demo", title: "Demo", summary: "Does demo things", bundle_id: "io.github.me.demo"
         maintainer: "Me <me@example.com>", homepage: "https://github.com/me/demo"
-        license: "GPL-3.0-or-later", categories: [Utility Development]
+        license: "MIT", categories: [Utility Development]
     }
 }
 
@@ -79,7 +79,7 @@ def "test package_desktop: metainfo is valid xml naming the launcher" [] {
     let tag = {|n| $x.content | where tag == $n | get 0.content.0.content }
     assert equal (do $tag id) demo-gui
     assert equal (do $tag launchable) demo-gui.desktop
-    assert equal (do $tag project_license) GPL-3.0-or-later
+    assert equal (do $tag project_license) MIT
 }
 
 def "test package_desktop: package files by kind" [] {
