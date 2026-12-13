@@ -1,5 +1,5 @@
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
 use ratatui::widgets::ListState;
 use std::time::Instant;
@@ -1861,6 +1861,12 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<bool> {
+        // Ignore key-release events (emitted on Windows and Kitty-protocol
+        // terminals) so a single keypress never triggers an action twice.
+        if key.kind == KeyEventKind::Release {
+            return Ok(false);
+        }
+
         // If password prompt is visible, handle password input first
         if self.password_prompt.is_visible() {
             match key.code {
