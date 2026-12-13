@@ -126,49 +126,19 @@ pub fn render(f: &mut Frame, view: &UsageView, area: Rect) {
 }
 
 fn render_confirm(f: &mut Frame, p: &PendingDelete, area: Rect) {
-    use ratatui::widgets::{Block, BorderType, Borders, Wrap};
+    use ratatui::widgets::BorderType;
+    use tui_dialogs::{Dialog, Tone};
     let t = crate::theme::th();
-    let w = area.width.min(70);
-    let h = area.height.min(11);
-    let rect = Rect::new(
-        area.x + (area.width - w) / 2,
-        area.y + (area.height - h) / 2,
-        w,
-        h,
-    );
-    crate::render::clear_popup(f, rect);
     let permanent = p.mode == Mode::Permanent;
-    let block = Block::default()
-        .title(if permanent {
-            " Delete permanently? "
+    let mut lines = vec![Line::from(format!(
+        "{} · {}",
+        format_size(p.bytes),
+        if p.is_dir {
+            "folder and everything in it"
         } else {
-            " Move to trash? "
-        })
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if permanent { t.error } else { t.warning }))
-        .style(
-            Style::default()
-                .bg(crate::theme::popup_bg(&t))
-                .fg(crate::theme::popup_fg(&t)),
-        );
-    let inner = block.inner(rect);
-    f.render_widget(block, rect);
-    let mut lines = vec![
-        Line::from(Span::styled(
-            p.path.display().to_string(),
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-        Line::from(format!(
-            "{} · {}",
-            format_size(p.bytes),
-            if p.is_dir {
-                "folder and everything in it"
-            } else {
-                "file"
-            }
-        )),
-    ];
+            "file"
+        }
+    ))];
     if let Some(w) = p.warning {
         lines.push(Line::from(Span::styled(w, Style::default().fg(t.warning))));
     }
@@ -189,11 +159,26 @@ fn render_confirm(f: &mut Frame, p: &PendingDelete, area: Rect) {
             " · p: delete permanently"
         });
     }
-    lines.push(Line::from(Span::styled(
-        keys,
-        Style::default().fg(t.accent),
-    )));
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+    let dialog = Dialog::new(if permanent {
+        "Delete permanently?"
+    } else {
+        "Move to trash?"
+    })
+    .theme(crate::theme::dialog_theme(&t))
+    .tone(if permanent {
+        Tone::Error
+    } else {
+        Tone::Warning
+    })
+    .border_type(BorderType::Rounded)
+    .width(tui_dialogs::Size::Fixed(70))
+    .message(p.path.display().to_string())
+    .message_style(Style::default().add_modifier(Modifier::BOLD))
+    .lines(lines)
+    .hint(keys)
+    .hint_style(Style::default().fg(t.accent))
+    .hint_alignment(ratatui::layout::Alignment::Left);
+    f.render_widget(&dialog, area);
 }
 
 fn clip(s: &str, max: usize) -> String {

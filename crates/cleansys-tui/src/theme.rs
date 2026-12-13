@@ -296,6 +296,19 @@ fn extra_table_source() -> String {
     out
 }
 
+/// The colours every dialog uses, taken from the active theme.
+pub fn dialog_theme(t: &Theme) -> tui_dialogs::DialogTheme {
+    tui_dialogs::DialogTheme::default()
+        .accent(t.accent)
+        .info(t.info)
+        .success(t.success)
+        .warning(t.warning)
+        .error(t.error)
+        .muted(t.muted)
+        .foreground(popup_fg(t))
+        .background(popup_bg(t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

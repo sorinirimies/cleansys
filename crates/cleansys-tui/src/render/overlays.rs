@@ -113,47 +113,30 @@ pub(super) fn centered_popup(area: Rect, width_pct: u16, height_pct: u16) -> Rec
 /// Overlay shown before actually cleaning: lists exactly what's selected and
 /// requires an explicit Enter/y (confirm) or Esc/n (cancel).
 pub(super) fn render_confirm_run(f: &mut Frame, app: &App, area: Rect) {
+    use tui_dialogs::{Dialog, Tone};
+    let th = crate::theme::th();
     let selected_count = app.pending_run_selection.len();
-    let mut lines = vec![
-        Line::from(vec![Span::styled(
-            "! Confirm Cleaning",
-            Style::default()
-                .fg(crate::theme::th().warning)
-                .add_modifier(Modifier::BOLD),
-        )]),
-        Line::from(vec![Span::raw("")]),
-        Line::from(vec![Span::raw(format!(
-            "This will permanently delete files for {selected_count} selected cleaner(s):"
-        ))]),
-        Line::from(vec![Span::raw("")]),
-    ];
-
+    let mut lines = vec![Line::raw("")];
     for (_, _, name, _, requires_root) in app.pending_run_selection.iter().take(15) {
         let suffix = if *requires_root { " (root)" } else { "" };
-        lines.push(Line::from(vec![Span::raw(format!("  • {name}{suffix}"))]));
+        lines.push(Line::raw(format!("  • {name}{suffix}")));
     }
     if app.pending_run_selection.len() > 15 {
-        lines.push(Line::from(vec![Span::styled(
+        lines.push(Line::styled(
             format!("  … and {} more", app.pending_run_selection.len() - 15),
-            Style::default().fg(crate::theme::th().muted),
-        )]));
+            Style::default().fg(th.muted),
+        ));
     }
-
-    lines.push(Line::from(vec![Span::raw("")]));
-    lines.push(Line::from(vec![Span::styled(
-        "Enter/y: Run now    Esc/n: Cancel",
-        Style::default()
-            .fg(crate::theme::th().success)
-            .add_modifier(Modifier::BOLD),
-    )]));
-
-    // The key hint is the last body line; the dialog draws it itself.
-    lines.truncate(lines.len() - 2);
-    crate::dialog::Dialog::new(&crate::theme::th(), "Confirm")
-        .tone(crate::dialog::DialogTone::Warning)
+    let dialog = Dialog::new("Confirm")
+        .theme(crate::theme::dialog_theme(&th))
+        .tone(Tone::Warning)
+        .message(format!(
+            "This will permanently delete files for {selected_count} selected cleaner(s):"
+        ))
         .lines(lines)
         .hint("Enter/y: Run now    Esc/n: Cancel")
-        .render_centered(area, f.buffer_mut());
+        .hint_style(Style::default().fg(th.success).add_modifier(Modifier::BOLD));
+    f.render_widget(&dialog, area);
 }
 
 /// Overlay shown for a preview (dry-run): lists what *would* be cleaned and

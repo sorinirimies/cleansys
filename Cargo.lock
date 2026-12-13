@@ -1075,6 +1075,7 @@ dependencies = [
  "tempfile",
  "tui-chart",
  "tui-checkbox",
+ "tui-dialogs",
  "tui-nuances",
  "tui-piechart",
  "unicode-width",
@@ -6966,6 +6967,16 @@ checksum = "728005e69782dd045e2e524a650fe7592df0909f871c1fc16928f7238519622d"
 dependencies = [
  "ratatui",
  "tui-nuances",
+]
+
+[[package]]
+name = "tui-dialogs"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3d926af84dc54e7d6314e8987f93a3f350b3009df6fc872088a407858acb385"
+dependencies = [
+ "ratatui",
+ "unicode-width",
 ]
 
 [[package]]

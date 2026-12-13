@@ -4,7 +4,6 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Wrap},
 };
 
 /// Password prompt component for sudo authentication
@@ -116,79 +115,38 @@ impl PasswordPrompt {
             return;
         }
 
-        // Create a centered popup
-        let popup_width = 60.min(area.width.saturating_sub(4));
-        let popup_height = 12.min(area.height.saturating_sub(4));
-
-        let popup_area = crate::dialog::fit(area, popup_width, popup_height);
-
-        // Create the popup content
+        use tui_dialogs::{Dialog, Tone};
+        let th = crate::theme::th();
         let mut lines = vec![
-            Line::from(vec![Span::styled(
-                "🔒 System Cleaner Authentication",
-                Style::default()
-                    .fg(crate::theme::th().warning)
-                    .add_modifier(Modifier::BOLD),
-            )]),
-            Line::from(vec![Span::raw("")]),
-            Line::from(vec![Span::raw(
-                "System cleaners require root privileges to clean system files.",
-            )]),
-            Line::from(vec![Span::raw("Please enter your password to continue:")]),
-            Line::from(vec![Span::raw("")]),
+            Line::raw(""),
+            Line::from(vec![
+                Span::styled("Password: ", Style::default().fg(th.accent)),
+                Span::styled(
+                    "•".repeat(self.password_input.chars().count()),
+                    Style::default()
+                        .fg(th.foreground)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("_", Style::default().fg(th.warning)),
+            ]),
         ];
-
-        // Add password input line with masked characters
-        let password_display = "•".repeat(self.password_input.len());
-        lines.push(Line::from(vec![
-            Span::styled("Password: ", Style::default().fg(crate::theme::th().accent)),
-            Span::styled(
-                password_display,
-                Style::default()
-                    .fg(crate::theme::th().foreground)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("_", Style::default().fg(crate::theme::th().warning)),
-        ]));
-
-        lines.push(Line::from(vec![Span::raw("")]));
-
-        // Add error message if present
         if let Some(error) = &self.error_message {
-            lines.push(Line::from(vec![Span::styled(
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(
                 format!("❌ {error}"),
-                Style::default().fg(crate::theme::th().error),
-            )]));
-            lines.push(Line::from(vec![Span::raw("")]));
+                Style::default().fg(th.error),
+            ));
         }
-
-        // Add instructions
-        lines.push(Line::from(vec![Span::styled(
-            "Press Enter to authenticate | ESC to cancel",
-            Style::default()
-                .fg(crate::theme::th().muted)
-                .add_modifier(Modifier::ITALIC),
-        )]));
-
-        let popup = Paragraph::new(lines)
-            .block(
-                Block::default()
-                    .title("Authentication Required")
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(crate::theme::th().warning)),
+        let dialog = Dialog::new("Authentication Required")
+            .theme(crate::theme::dialog_theme(&th))
+            .tone(Tone::Warning)
+            .message(
+                "🔒 System Cleaner Authentication\n\nSystem cleaners require root privileges to \
+                 clean system files.\nPlease enter your password to continue:",
             )
-            .style(
-                Style::default()
-                    .bg(crate::theme::popup_bg(&crate::theme::th()))
-                    .fg(crate::theme::popup_fg(&crate::theme::th())),
-            )
-            .wrap(Wrap { trim: true });
-
-        // Wipe what is behind (characters too, not just colours) and paint a solid
-        // background, so nothing of the screen shows through the dialog.
-        crate::render::clear_popup(f, popup_area);
-
-        // Render the popup
-        f.render_widget(popup, popup_area);
+            .lines(lines)
+            .hint("Press Enter to authenticate | ESC to cancel")
+            .hint_style(Style::default().fg(th.muted).add_modifier(Modifier::ITALIC));
+        f.render_widget(&dialog, area);
     }
 }
