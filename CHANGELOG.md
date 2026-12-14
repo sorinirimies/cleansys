@@ -4,6 +4,41 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [0.27.2](https://github.com/sorinirimies/cleansys/compare/v0.27.1...v0.27.2) — 2026-12-14
+
+### ✨ Features
+
+- **fleet:** Bounded per-controller answered-questions log (IncrementalDedupeStore); fuzz targets for the wire and the peers file ([`076bbeb`](https://github.com/sorinirimies/cleansys/commit/076bbeb515df3c2615bbff5b100c614406c4766e))
+- **fleet:** An identity per machine (church-seal) instead of a shared key; church 0.11 ([`ccdff5a`](https://github.com/sorinirimies/cleansys/commit/ccdff5aa63a86bfacf780146e5f8d0f13e822591))
+
+### 🐛 Bug fixes
+
+- **core:** Atomic, flushed writes for schedules and scan times; mutation-tested the delete guards ([`c4d4442`](https://github.com/sorinirimies/cleansys/commit/c4d444240a613f3f56ca68dbb643bbb281cc321d))
+
+### ♻️ Refactor
+
+- **tui:** Password dialog uses the tui-dialogs password preset (0.3) ([`e7c61bc`](https://github.com/sorinirimies/cleansys/commit/e7c61bcc01fa82c26a53299f8b083a4906a1e914))
+
+### 📚 Documentation
+
+- Install from the arch-repo pacman repository (bash, zsh, Nushell) ([`7585612`](https://github.com/sorinirimies/cleansys/commit/75856125b9aa5fd2b155f88d047aefa58df1911f))
+- Mutation testing, atomic writes, fuzz targets ([`86b4d05`](https://github.com/sorinirimies/cleansys/commit/86b4d05f55392e8f366db9b562aa2718e0bef34f))
+
+### 📦 Dependencies
+
+- Nightly cargo update 2026-12-14 ([`38b9203`](https://github.com/sorinirimies/cleansys/commit/38b920395d37408279b47c3cf906752ff492f5b0))
+- Update tui-* crates (tui-dialogs, tui-file-explorer, tui-nuances, …) ([`e0c7247`](https://github.com/sorinirimies/cleansys/commit/e0c7247cc48e4af4ee6894f957aeedc280aec9a3))
+- Nightly cargo update 2026-12-13 ([`71b3caf`](https://github.com/sorinirimies/cleansys/commit/71b3caf2f763f4bc372708725409ef0730d6ff4a))
+
+### 💄 Style
+
+- Cargo fmt ([`f637017`](https://github.com/sorinirimies/cleansys/commit/f6370176ff98b5173693a2ddfedbf960b787c3c5))
+
+### 🔧 Chores
+
+- **license:** Add the Apache-2.0 license text ([`326b3ae`](https://github.com/sorinirimies/cleansys/commit/326b3aec663ef708035b95471e35fa807abe980b))
+- **license:** Back to MIT OR Apache-2.0 ([`cb52088`](https://github.com/sorinirimies/cleansys/commit/cb52088445bc5e1b2af1e87b8e4471fef2de6999))
+
 ## [0.27.1](https://github.com/sorinirimies/cleansys/compare/v0.27.0...v0.27.1) — 2026-12-13
 
 ### ✨ Features
@@ -16,6 +51,8 @@ All notable changes to this project are documented here. It is generated from
 
 ### 🐛 Bug fixes
 
+- **ci:** Duration::from_hours (new clippy lint) ([`1b39844`](https://github.com/sorinirimies/cleansys/commit/1b398447b0bd88748799c9d4266431398ac4a0c3))
+- **ci:** MSRV 1.93 (church-resilience), web test sandbox sets CLEANSYS_HOME for Windows ([`63ffaf8`](https://github.com/sorinirimies/cleansys/commit/63ffaf8982a442afdac595cd107bb25aab93a48e))
 - **tui:** No emoji in the password dialog (terminals disagree on their width and cells overlap) ([`37b12de`](https://github.com/sorinirimies/cleansys/commit/37b12de47447c6c6306c4f048fbd7633a6a9fd0c))
 - **fuzz:** Schedule_parse follows the per-schedule cron API ([`d5b6638`](https://github.com/sorinirimies/cleansys/commit/d5b66382351e0360ab313a68566c8ee6d91363a9))
 - **fleet:** Church 0.9; the agent remembers answered questions in a file ([`114fb22`](https://github.com/sorinirimies/cleansys/commit/114fb2249fa3909902717344856297f6b208f627))
@@ -461,13 +498,7 @@ All notable changes to this project are documented here. It is generated from
 - Nightly cargo update 2026-11-12 ([`d309ae6`](https://github.com/sorinirimies/cleansys/commit/d309ae6b45f6136427a4fd7fc1236cd4a9703613))
 - Nightly cargo update 2026-11-11 ([`d1cdd4e`](https://github.com/sorinirimies/cleansys/commit/d1cdd4ef40040d5ea102472db2293aa9d373176f))
 
-## [0.11.1](https://github.com/sorinirimies/cleansys/compare/v0.11.0...v0.11.1) — 2026-11-10
-
-### 📦 Dependencies
-
-- Bump tui-nuances to 0.1.11 ([`5a19d2b`](https://github.com/sorinirimies/cleansys/commit/5a19d2b20f9820ad9b9c5c8baca615da4d6883e7))
-
-## [0.11.0](https://github.com/sorinirimies/cleansys/compare/v0.10.1...v0.11.0) — 2026-11-10
+## [0.11.1](https://github.com/sorinirimies/cleansys/compare/v0.10.1...v0.11.1) — 2026-11-10
 
 ### ✨ Features
 
@@ -484,6 +515,7 @@ All notable changes to this project are documented here. It is generated from
 
 ### 📦 Dependencies
 
+- Bump tui-nuances to 0.1.11 ([`5a19d2b`](https://github.com/sorinirimies/cleansys/commit/5a19d2b20f9820ad9b9c5c8baca615da4d6883e7))
 - Nightly cargo update 2026-11-10 ([`6157a1e`](https://github.com/sorinirimies/cleansys/commit/6157a1e577ca5a1f5fa22d91f73bfb6544cf762e))
 - Nightly cargo update 2026-11-10 ([`67a551a`](https://github.com/sorinirimies/cleansys/commit/67a551a224afe06b2c2336a03acea17dbbb45d5d))
 
@@ -680,21 +712,7 @@ All notable changes to this project are documented here. It is generated from
 
 - Nightly dependency upgrade 2026-10-17 ([`3897b5f`](https://github.com/sorinirimies/cleansys/commit/3897b5f05263ee0d5ea4f35143c6396e75fe7b92))
 
-## [0.8.4](https://github.com/sorinirimies/cleansys/compare/v0.8.2...v0.8.4) — 2026-10-16
-
-### 📦 Dependencies
-
-- Nightly dependency upgrade 2026-10-16 ([`3cedcd7`](https://github.com/sorinirimies/cleansys/commit/3cedcd76c3eec2901a07ba0133062cfead4e32af))
-
-### 🔄 CI and release
-
-- Put cargo bin on PATH before rustup calls ([`23eb4ea`](https://github.com/sorinirimies/cleansys/commit/23eb4eaae3a6138796593c5a1a21a9c247b68f3a))
-
-### 🔧 Chores
-
-- Sync Cargo.lock ([`3908a8c`](https://github.com/sorinirimies/cleansys/commit/3908a8cc223b76676d9d53b97bc85a38e1fff88c))
-
-## [0.8.2](https://github.com/sorinirimies/cleansys/compare/v0.8.1...v0.8.2) — 2026-10-15
+## [0.8.4](https://github.com/sorinirimies/cleansys/compare/v0.8.0...v0.8.4) — 2026-10-16
 
 ### ✨ Features
 
@@ -716,6 +734,7 @@ All notable changes to this project are documented here. It is generated from
 
 ### 📦 Dependencies
 
+- Nightly dependency upgrade 2026-10-16 ([`3cedcd7`](https://github.com/sorinirimies/cleansys/commit/3cedcd76c3eec2901a07ba0133062cfead4e32af))
 - Nightly dependency upgrade 2026-10-15 ([`56246da`](https://github.com/sorinirimies/cleansys/commit/56246da4b9222954b166f9a335493cc95024d750))
 - Nightly dependency upgrade 2026-10-14 ([`dad4191`](https://github.com/sorinirimies/cleansys/commit/dad419144a37da885eb5c69d1a3fde86f1234845))
 - Nightly dependency upgrade 2026-10-13 ([`293ac9d`](https://github.com/sorinirimies/cleansys/commit/293ac9d3e7cf498836643aa3797bdf3be0636fda))
@@ -723,6 +742,7 @@ All notable changes to this project are documented here. It is generated from
 
 ### 🔄 CI and release
 
+- Put cargo bin on PATH before rustup calls ([`23eb4ea`](https://github.com/sorinirimies/cleansys/commit/23eb4eaae3a6138796593c5a1a21a9c247b68f3a))
 - Ignore unmaintained GUI-stack advisories in deny.toml ([`7b1d2d3`](https://github.com/sorinirimies/cleansys/commit/7b1d2d3bf88a0c8dbfaf88950a90a1a70cfb52bb))
 - Prebuilt Nushell, cargo-deny + cargo-audit security workflow ([`bd8b1da`](https://github.com/sorinirimies/cleansys/commit/bd8b1da1be3a586f573bd24fa9e3c5f878efe95c))
 - Ignore unmaintained GUI-stack advisories in deny.toml ([`99b2a51`](https://github.com/sorinirimies/cleansys/commit/99b2a51577bbe07094a9964302ee743b92b3af4b))
@@ -733,24 +753,16 @@ All notable changes to this project are documented here. It is generated from
 
 ### 🔧 Chores
 
+- Sync Cargo.lock ([`3908a8c`](https://github.com/sorinirimies/cleansys/commit/3908a8cc223b76676d9d53b97bc85a38e1fff88c))
 - Refresh stale Cargo.lock ([`faabb46`](https://github.com/sorinirimies/cleansys/commit/faabb464c7de48722f5c0b9a74ecfed87b2c6842))
 - **justfile:** Push/pull current branch instead of hardcoded main ([`2b2f00e`](https://github.com/sorinirimies/cleansys/commit/2b2f00e57efd18ec79cd6ed9be6ca4f93b7561f3))
 - **justfile:** Skip unconfigured remotes in *-all recipes ([`e6726c8`](https://github.com/sorinirimies/cleansys/commit/e6726c82547ca8471aedc0ee821403830cedf41d))
 
-## [0.8.0](https://github.com/sorinirimies/cleansys/compare/v0.7.9...v0.8.0) — 2026-10-09
+## [0.8.0](https://github.com/sorinirimies/cleansys/compare/v0.7.8...v0.8.0) — 2026-10-09
 
 ### ✨ Features
 
 - **gui:** Activity panel fills the width, resizable by dragging its top edge, Clear lit only when there is content ([`14becd9`](https://github.com/sorinirimies/cleansys/commit/14becd973889fd169c5e6d72c61a3ed4b1ccc606))
-
-### 🐛 Bug fixes
-
-- **gui:** Sudo authentication no longer pins the header badge to ROOT; remove dead code (unused settings fns, icon, message); regression tests ([`c1bcbab`](https://github.com/sorinirimies/cleansys/commit/c1bcbabb8e8edc0a5202da1e4763d24af9ea9bb1))
-
-## [0.7.9](https://github.com/sorinirimies/cleansys/compare/v0.7.8...v0.7.9) — 2026-10-09
-
-### ✨ Features
-
 - **gui:** Round progress ring per cleaner/category while measuring, and on progress labels (canvas); shared ring_arc maths ([`0cd7c70`](https://github.com/sorinirimies/cleansys/commit/0cd7c70b8f8429e31ae3a7783291671c83eee324))
 - Same animated progress in TUI, GUI and web — spinner plus a bar with a sweeping highlight (shared cleansys_core::anim) ([`513c1ff`](https://github.com/sorinirimies/cleansys/commit/513c1ffeb0f44763cadbf33925b4f2a14d556278))
 - **gui:** Window resizer — presets, grow/shrink, maximise, full screen shortcuts and settings; remember the window size ([`fba0a71`](https://github.com/sorinirimies/cleansys/commit/fba0a7114513a9ed983a53643cab0686139eb751))
@@ -760,6 +772,7 @@ All notable changes to this project are documented here. It is generated from
 
 ### 🐛 Bug fixes
 
+- **gui:** Sudo authentication no longer pins the header badge to ROOT; remove dead code (unused settings fns, icon, message); regression tests ([`c1bcbab`](https://github.com/sorinirimies/cleansys/commit/c1bcbabb8e8edc0a5202da1e4763d24af9ea9bb1))
 - **gui,macos:** Install the standard Window menu so the system's tiling/zoom shortcuts work (as in tokenburn) ([`a3c0056`](https://github.com/sorinirimies/cleansys/commit/a3c0056a5bca7f213a1e707a2050dc277777bc1e))
 - **test,core:** Make the web details test independent of the shared sandbox project; write engine.json atomically ([`d529bd2`](https://github.com/sorinirimies/cleansys/commit/d529bd243b48de50d47e65dceee7421082626124))
 
