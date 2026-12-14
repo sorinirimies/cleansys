@@ -13,6 +13,22 @@
 //! - [`protocol`]: the questions and answers, versioned JSON.
 
 pub mod agent;
+pub mod client;
+pub mod config;
+pub mod demo;
 pub mod fleet;
 pub mod identity;
+pub mod panel;
 pub mod protocol;
+
+/// This machine's host name, for default node names (`CLEANSYS_HOSTNAME` overrides it).
+pub fn host_name() -> String {
+    std::env::var("CLEANSYS_HOSTNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "machine".to_string())
+}

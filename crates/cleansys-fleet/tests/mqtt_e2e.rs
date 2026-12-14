@@ -271,6 +271,37 @@ async fn machines_with_their_own_identities_talk_through_a_broker_and_strangers_
     assert!(heard.contains("\"answer\": \"unreachable\""), "{heard}");
     assert!(nas.home.join("Projects/p/Cargo.toml").exists());
 
+    // `setup` remembers the broker and the machines: no flags are needed afterwards (this is
+    // what the TUI, GUI and web screens read too).
+    let (ok, out) = ctl.run(
+        "setup",
+        &[
+            "--broker",
+            &at,
+            "--machines",
+            &nas.name,
+            "--name",
+            &ctl.name,
+        ],
+    );
+    assert!(ok && out.contains("Ready"), "{out}");
+    assert!(ctl.dir.join("fleet.json").exists());
+    let (ok, out) = ctl.run("status", &["--wait", "10", "--json"]);
+    assert!(
+        ok && out.contains("\"answer\": \"hello\"") && out.contains(&nas.name),
+        "status with no flags: {out}"
+    );
+    // A machine that is not trusted is refused with the fix, also from the saved list.
+    let (ok, out) = ctl.run("setup", &["--machines", "stranger-box"]);
+    assert!(ok && out.contains("Not ready"), "{out}");
+    let (ok, out) = ctl.run("status", &["--json"]);
+    assert!(
+        !ok && out.contains("cleansys-fleet trust stranger-box"),
+        "{out}"
+    );
+    let (ok, _) = ctl.run("setup", &["--machines", &nas.name]);
+    assert!(ok);
+
     // `watch` prints a line when a machine goes up or down.
     let mut watcher = {
         let mut c = Command::new(BIN);

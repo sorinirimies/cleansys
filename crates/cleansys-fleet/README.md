@@ -17,7 +17,8 @@ cleansys-fleet trust desk <public identity> --fingerprint 1a2b-3c4d-…
 cleansys-fleet agent --broker mqtt.lan                                   # on every machine: scan only
 cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk   # `desk` may clean this one
 
-cleansys-fleet status --broker mqtt.lan --machines laptop,nas,desk
+cleansys-fleet setup --broker mqtt.lan --machines laptop,nas,desk   # remember them: no flags afterwards, and the TUI/GUI/web screens use them
+cleansys-fleet status                                                # or --broker … --machines … each time
 cleansys-fleet scan   --broker mqtt.lan --machines laptop,nas --recommended
 cleansys-fleet clean  --broker mqtt.lan --machines laptop,nas --recommended --name desk
 cleansys-fleet watch  --broker mqtt.lan --machines laptop,nas   # live: a line whenever one goes up or down
@@ -28,6 +29,10 @@ cleansys-fleet peers                         # who this machine trusts; `untrust
 `CLEANSYS_FLEET_DIR` save typing. `--tls` talks to the broker over TLS (port 8883).
 Any MQTT 3.1.1/5 broker works (Mosquitto, EMQX, `stem-mqtt-broker`); the broker is not
 trusted with anything: it only carries sealed frames.
+
+## Machines in cleansys itself
+
+The TUI (`M`), the GUI (*🖧 Machines*, `⌘M`) and the web UI (`/machines`, `M`) show the saved fleet live and offer *Scan all* and *Clean…* (which asks first and names the machines). They draw one shared state machine (`panel::Panel`) over one controller (`client::Controller`), so they behave the same. With no fleet set up they say which command to run; nothing connects until one is. The web page offers cleaning only when the server listens on this machine only.
 
 ## Safety
 

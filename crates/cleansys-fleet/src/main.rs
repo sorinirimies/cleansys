@@ -15,16 +15,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use church_actor::{
-    MonitorConfig, MqttTransport, NodeId, PeerState, Sealed, mqtt_client::TlsOptions,
-};
+use church_actor::{MonitorConfig, MqttTransport, NodeId, PeerState, Sealed};
 use clap::{Args, Parser, Subcommand};
 use cleansys_core::{Risk, format_size};
 use cleansys_fleet::agent::{Engine, Policy};
 use cleansys_fleet::fleet::serve_with;
 use cleansys_fleet::fleet::{Fleet, Reached};
 use cleansys_fleet::identity::{
-    Home, Peers, create_identity, fingerprint, hex, load_identity, parse_public, secure,
+    Home, Peers, create_identity, fingerprint, hex, load_identity, parse_public,
 };
 use cleansys_fleet::protocol::{Answer, Ask, Selection};
 
@@ -88,6 +86,23 @@ enum Command {
     },
     /// Who is there: disk, version, what each machine allows.
     Status(Ask_),
+    /// Remember the broker and the machines (`fleet.json`), so the commands, the TUI, the GUI
+    /// and the web UI need no flags. Only what you give is changed.
+    Setup {
+        #[arg(long)]
+        broker: Option<String>,
+        /// Talk to the broker over TLS.
+        #[arg(long)]
+        tls: Option<bool>,
+        /// This machine's name in the fleet.
+        #[arg(long)]
+        name: Option<String>,
+        /// The machines, comma separated (replaces the saved list).
+        #[arg(long, value_delimiter = ',')]
+        machines: Vec<String>,
+        #[command(flatten)]
+        dir: Dir,
+    },
     /// Which machines are up, live: prints a line whenever one goes up or down (Ctrl-C ends).
     Watch(WatchArgs),
     /// What a selection would free on every machine (deletes nothing).
@@ -101,7 +116,7 @@ enum Command {
 struct Net {
     /// MQTT broker, `host` or `host:port` (1883, or 8883 with --tls).
     #[arg(long, env = "CLEANSYS_FLEET_BROKER")]
-    broker: String,
+    broker: Option<String>,
     /// Talk to the broker over TLS (its certificate is checked against the system's roots).
     #[arg(long)]
     tls: bool,
@@ -112,9 +127,45 @@ struct Net {
     dir: Dir,
 }
 
+/// What a command connects with: its flags over what `setup` saved.
+struct Resolved {
+    broker: String,
+    tls: bool,
+    name: String,
+    machines: Vec<String>,
+}
+
 impl Net {
     fn home(&self) -> Result<Home> {
         self.dir.home()
+    }
+
+    /// Flags first, then the saved `fleet.json`. `machines` are the flag's (may be empty).
+    fn resolve(&self, machines: &[String]) -> Result<Resolved> {
+        let saved = FleetConfig::load(&self.home()?)?;
+        let broker = self
+            .broker
+            .clone()
+            .or_else(|| Some(saved.broker.clone()).filter(|b| !b.is_empty()))
+            .context("no broker: --broker <host>, or `cleansys-fleet setup --broker <host>`")?;
+        let machines = if machines.is_empty() {
+            saved.machines.clone()
+        } else {
+            machines.to_vec()
+        };
+        if machines.is_empty() {
+            bail!("no machines: --machines a,b, or `cleansys-fleet setup --machines a,b`");
+        }
+        Ok(Resolved {
+            broker,
+            tls: self.tls || saved.tls,
+            name: self
+                .name
+                .clone()
+                .or(saved.name)
+                .unwrap_or_else(|| format!("{}-ctl", host_name())),
+            machines,
+        })
     }
 }
 
@@ -140,12 +191,7 @@ struct Ask_ {
     #[command(flatten)]
     net: Net,
     /// Machines to ask, comma separated (their node names).
-    #[arg(
-        long,
-        value_delimiter = ',',
-        required = true,
-        env = "CLEANSYS_FLEET_MACHINES"
-    )]
+    #[arg(long, value_delimiter = ',', env = "CLEANSYS_FLEET_MACHINES")]
     machines: Vec<String>,
     /// The recommended preset (safe, user-land cleaners).
     #[arg(long)]
@@ -178,34 +224,12 @@ impl Ask_ {
     }
 }
 
-fn host_name() -> String {
-    std::env::var("CLEANSYS_HOSTNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .ok()
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "machine".to_string())
-}
+use cleansys_fleet::config::FleetConfig;
+use cleansys_fleet::host_name;
 
-/// The sealed MQTT transport of node `name`, trusting the machines in `peers.txt`.
-fn transport(net: &Net, name: &str) -> Result<Arc<Sealed<MqttTransport>>> {
-    cleansys_fleet::identity::check_name(name)?;
-    let home = net.home()?;
-    let identity = load_identity(&home.identity())?;
-    let peers = Peers::load(&home.peers())?;
-    let (host, port) = match net.broker.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.parse().context("bad broker port")?),
-        None => (net.broker.clone(), if net.tls { 8883 } else { 1883 }),
-    };
-    let id = NodeId::new(name);
-    let mqtt = if net.tls {
-        MqttTransport::connect_tls(&id, &host, port, TlsOptions::new())
-    } else {
-        MqttTransport::connect(&id, &host, port)
-    };
-    secure(mqtt, name, identity, &peers, Some(&home.channel_state()))
+/// The sealed MQTT transport of node `name`, trusting the machines in `fleet-peers.txt`.
+fn transport(net: &Net, r: &Resolved) -> Result<Arc<Sealed<MqttTransport>>> {
+    cleansys_fleet::identity::mqtt_transport(&r.broker, r.tls, &r.name, &net.home()?)
 }
 
 /// Refuse a name that is not a trusted machine: nothing it says could be heard anyway.
@@ -234,12 +258,7 @@ struct WatchArgs {
     #[command(flatten)]
     net: Net,
     /// Machines to watch, comma separated (their node names).
-    #[arg(
-        long,
-        value_delimiter = ',',
-        required = true,
-        env = "CLEANSYS_FLEET_MACHINES"
-    )]
+    #[arg(long, value_delimiter = ',', env = "CLEANSYS_FLEET_MACHINES")]
     machines: Vec<String>,
     /// Seconds between probes.
     #[arg(long, default_value_t = 5)]
@@ -260,17 +279,13 @@ fn state_word(s: PeerState) -> &'static str {
 }
 
 async fn watch(a: &WatchArgs) -> Result<()> {
-    let name = a
-        .net
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("{}-ctl", host_name()));
+    let r = a.net.resolve(&a.machines)?;
     let peers = Peers::load(&a.net.home()?.peers())?;
-    for m in &a.machines {
+    for m in &r.machines {
         must_be_trusted(&peers, m, "machine")?;
     }
-    let machines = a.machines.iter().map(|m| NodeId::new(m)).collect();
-    let fleet = Fleet::new(&name, transport(&a.net, &name)?, machines);
+    let machines = r.machines.iter().map(|m| NodeId::new(m)).collect();
+    let fleet = Fleet::new(&r.name, transport(&a.net, &r)?, machines);
     let interval = Duration::from_secs(a.interval.max(1));
     let config = MonitorConfig {
         interval,
@@ -289,7 +304,7 @@ async fn watch(a: &WatchArgs) -> Result<()> {
         });
     }
     drop(tx);
-    println!("Watching {} machine(s); Ctrl-C to stop.", a.machines.len());
+    println!("Watching {} machine(s); Ctrl-C to stop.", r.machines.len());
     loop {
         tokio::select! {
             Some((m, state)) = rx.recv() => println!("{:<16} {}", m.as_str(), state_word(state)),
@@ -303,17 +318,13 @@ async fn ask(a: &Ask_, what: Ask) -> Result<()> {
     if !matches!(what, Ask::Hello) && a.selection().is_empty() {
         bail!("nothing selected: --recommended, --id or --category");
     }
-    let name = a
-        .net
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("{}-ctl", host_name()));
+    let cfg = a.net.resolve(&a.machines)?;
     let peers = Peers::load(&a.net.home()?.peers())?;
-    for m in &a.machines {
+    for m in &cfg.machines {
         must_be_trusted(&peers, m, "machine")?;
     }
-    let machines = a.machines.iter().map(|m| NodeId::new(m)).collect();
-    let fleet = Fleet::new(&name, transport(&a.net, &name)?, machines);
+    let machines = cfg.machines.iter().map(|m| NodeId::new(m)).collect();
+    let fleet = Fleet::new(&cfg.name, transport(&a.net, &cfg)?, machines);
     let answers = fleet.ask_all(what, Duration::from_secs(a.wait)).await;
     if a.json {
         let v: Vec<_> = answers
@@ -342,7 +353,7 @@ async fn ask(a: &Ask_, what: Ask) -> Result<()> {
                 h.version,
                 format_size(h.disk_free),
                 format_size(h.disk_total),
-                if h.allow_clean && h.cleaners.iter().any(|c| c == &name) {
+                if h.allow_clean && h.cleaners.iter().any(|c| c == &cfg.name) {
                     format!("yes (up to {})", h.max_risk)
                 } else {
                     "no".to_string()
@@ -373,8 +384,9 @@ async fn ask(a: &Ask_, what: Ask) -> Result<()> {
                 println!("{:<16} refused: {reason}", m.as_str());
             }
             Reached::Denied => println!(
-                "{:<16} not allowed: start its agent with --allow-clean --controller {name}",
-                m.as_str()
+                "{:<16} not allowed: start its agent with --allow-clean --controller {}",
+                m.as_str(),
+                cfg.name
             ),
             Reached::Unreachable(e) => println!("{:<16} unreachable ({e})", m.as_str()),
         }
@@ -450,6 +462,46 @@ async fn main() -> Result<()> {
             println!("No longer trusting {name}. Restart a running agent for it to take effect.");
             Ok(())
         }
+        Command::Setup {
+            broker,
+            tls,
+            name,
+            machines,
+            dir,
+        } => {
+            let home = dir.home()?;
+            let mut c = FleetConfig::load(&home)?;
+            if let Some(b) = broker {
+                c.broker = b;
+            }
+            if let Some(t) = tls {
+                c.tls = t;
+            }
+            if let Some(n) = name {
+                cleansys_fleet::identity::check_name(&n)?;
+                c.name = Some(n);
+            }
+            if !machines.is_empty() {
+                for m in &machines {
+                    cleansys_fleet::identity::check_name(m)?;
+                }
+                c.machines = machines;
+            }
+            c.save(&home)?;
+            println!("Saved {}", FleetConfig::path(&home).display());
+            println!(
+                "  broker    {}{}",
+                c.broker,
+                if c.tls { " (TLS)" } else { "" }
+            );
+            println!("  name      {}", c.node_name());
+            println!("  machines  {}", c.machines.join(", "));
+            match c.validate(&home) {
+                Ok(()) => println!("Ready: `cleansys-fleet status`, or open the Machines screen."),
+                Err(e) => println!("Not ready yet: {e}"),
+            }
+            Ok(())
+        }
         Command::Peers { dir } => {
             let peers = Peers::load(&dir.home()?.peers())?;
             if peers.is_empty() {
@@ -472,6 +524,7 @@ async fn main() -> Result<()> {
                 bail!("--allow-clean needs at least one --controller (who may clean this machine)");
             }
             let name = net.name.clone().unwrap_or_else(host_name);
+            let broker = net.resolve(&["-".to_string()]).map(|r| r.broker)?;
             let home = net.home()?;
             let peers = Peers::load(&home.peers())?;
             for c in &controllers {
@@ -484,15 +537,14 @@ async fn main() -> Result<()> {
                 max_risk: risk(&max_risk)?,
             };
             let _agent = serve_with(
-                transport(&net, &name)?,
+                cleansys_fleet::identity::mqtt_transport(&broker, net.tls, &name, &home)?,
                 policy,
                 Arc::new(Engine),
                 &home.seen(),
             )
             .with_context(|| format!("the answered-questions file {}", home.seen().display()))?;
             eprintln!(
-                "cleansys agent `{name}` on {}: {}",
-                net.broker,
+                "cleansys agent `{name}` on {broker}: {}",
                 if allow_clean {
                     format!(
                         "scan, and clean (up to {max_risk}) for {}",

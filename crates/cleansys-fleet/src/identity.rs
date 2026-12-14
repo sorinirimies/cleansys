@@ -37,6 +37,11 @@ impl Home {
     }
 
     /// The secret identity (mode 600).
+    /// The folder itself.
+    pub fn dir(&self) -> &Path {
+        &self.0
+    }
+
     pub fn identity(&self) -> PathBuf {
         self.0.join("fleet-identity.key")
     }
@@ -287,6 +292,35 @@ pub fn secure<T: Transport>(
         }
     }
     Ok(Arc::new(sealed))
+}
+
+/// The sealed MQTT transport of node `name`, trusting the machines in the peers file. Must be
+/// called inside a tokio runtime (the connection is made in the background).
+///
+/// # Errors
+///
+/// No identity yet, a damaged peers file, or a bad broker address.
+pub fn mqtt_transport(
+    broker: &str,
+    tls: bool,
+    name: &str,
+    home: &Home,
+) -> Result<Arc<Sealed<church_actor::MqttTransport>>> {
+    use church_actor::{MqttTransport, mqtt_client::TlsOptions};
+    check_name(name)?;
+    let identity = load_identity(&home.identity())?;
+    let peers = Peers::load(&home.peers())?;
+    let (host, port) = match broker.rsplit_once(':') {
+        Some((h, p)) => (h.to_string(), p.parse().context("bad broker port")?),
+        None => (broker.to_string(), if tls { 8883 } else { 1883 }),
+    };
+    let id = NodeId::new(name);
+    let mqtt = if tls {
+        MqttTransport::connect_tls(&id, &host, port, TlsOptions::new())
+    } else {
+        MqttTransport::connect(&id, &host, port)
+    };
+    secure(mqtt, name, identity, &peers, Some(&home.channel_state()))
 }
 
 #[cfg(test)]

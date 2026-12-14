@@ -159,8 +159,19 @@ impl<T: Transport> Fleet<T> {
 
     /// Ask every machine `ask` and wait up to `wait` for each; answers in machine order.
     pub async fn ask_all(&self, ask: Ask, wait: Duration) -> Vec<(NodeId, Reached)> {
+        self.ask_some(&self.machines, ask, wait).await
+    }
+
+    /// [`Self::ask_all`] for just `machines` (names of the fleet or not: an unknown one is
+    /// simply unreachable).
+    pub async fn ask_some(
+        &self,
+        machines: &[NodeId],
+        ask: Ask,
+        wait: Duration,
+    ) -> Vec<(NodeId, Reached)> {
         let q = Question::new(ask);
-        let asks = self.machines.iter().map(|m| {
+        let asks = machines.iter().map(|m| {
             let asker =
                 self.node
                     .remote_ask(m, AGENT, Json::<Question>::new(), Json::<Answer>::new());
@@ -177,7 +188,7 @@ impl<T: Transport> Fleet<T> {
         });
         let handles: Vec<_> = asks.map(tokio::spawn).collect();
         let mut out = Vec::with_capacity(handles.len());
-        for (m, h) in self.machines.iter().zip(handles) {
+        for (m, h) in machines.iter().zip(handles) {
             out.push(h.await.unwrap_or_else(|e| {
                 (
                     m.clone(),

@@ -3,112 +3,16 @@
 //! one that claims a trusted name).
 #![allow(clippy::unwrap_used, reason = "test helpers: a failure should panic")]
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use church_actor::{Identity, MemoryNetwork, MemoryTransport, NodeId, Sealed};
-use cleansys_core::Risk;
-use cleansys_fleet::agent::{Policy, Runner};
+use church_actor::{MemoryNetwork, NodeId};
 use cleansys_fleet::fleet::{Fleet, Reached, serve};
 use cleansys_fleet::identity::{Peers, secure};
-use cleansys_fleet::protocol::{Answer, Ask, CleanerReport, Selection};
+use cleansys_fleet::protocol::{Answer, Ask, Selection};
 
-const NAMES: [&str; 5] = ["laptop", "desk", "boss", "phone", "gone"];
-const WAIT: Duration = Duration::from_secs(10);
-
-/// A machine's engine that only counts what it is asked to run.
-#[derive(Default)]
-struct Fake {
-    cleans: Mutex<u32>,
-    scans: Mutex<u32>,
-    /// Runs going on right now, and the most there ever were.
-    busy: Mutex<(u32, u32)>,
-}
-
-impl Runner for Fake {
-    fn run(&self, _: &Selection, _: Risk, dry_run: bool) -> anyhow::Result<Vec<CleanerReport>> {
-        *if dry_run { &self.scans } else { &self.cleans }
-            .lock()
-            .unwrap() += 1;
-        {
-            let mut b = self.busy.lock().unwrap();
-            b.0 += 1;
-            b.1 = b.1.max(b.0);
-        }
-        // A clean takes a moment: a second controller must wait for the first.
-        std::thread::sleep(Duration::from_millis(30));
-        self.busy.lock().unwrap().0 -= 1;
-        Ok(vec![CleanerReport {
-            id: "dev-cargo".into(),
-            name: "Cargo".into(),
-            bytes: 1000,
-            status: "ok".into(),
-        }])
-    }
-    fn disk(&self) -> (u64, u64) {
-        (500, 100)
-    }
-}
-
-fn policy(name: &str, clean_by: &[&str]) -> Policy {
-    Policy {
-        cleaners: clean_by.iter().map(|n| NodeId::new(n)).collect(),
-        allow_clean: !clean_by.is_empty(),
-        ..Policy::read_only(name)
-    }
-}
-
-/// One identity per machine, made once (a key exchange is not free).
-fn identity(name: &str) -> Identity {
-    static ALL: std::sync::OnceLock<Vec<[u8; 96]>> = std::sync::OnceLock::new();
-    let all = ALL.get_or_init(|| {
-        NAMES
-            .iter()
-            .map(|_| Identity::generate().secret_bytes())
-            .collect()
-    });
-    let at = NAMES.iter().position(|n| *n == name).unwrap();
-    Identity::from_secret_bytes(&all[at])
-}
-
-/// Every machine trusts every other (their real identities).
-fn everyone() -> Peers {
-    let mut p = Peers::default();
-    for n in NAMES {
-        p.trust(n, identity(n).public()).unwrap();
-    }
-    p
-}
-
-type Sealed_ = Arc<Sealed<MemoryTransport>>;
-
-/// The sealed transport of machine `name` on `net`.
-fn t(net: &MemoryNetwork, name: &str) -> Sealed_ {
-    secure(
-        net.endpoint(&NodeId::new(name)),
-        name,
-        identity(name),
-        &everyone(),
-        None,
-    )
-    .unwrap()
-}
-
-/// A stranger: some other identity, **calling itself** `name`, trusting the real machines.
-fn stranger(net: &MemoryNetwork, name: &str) -> Sealed_ {
-    secure(
-        net.endpoint(&NodeId::new(name)),
-        name,
-        Identity::generate(),
-        &everyone(),
-        None,
-    )
-    .unwrap()
-}
-
-fn ids(names: &[&str]) -> Vec<NodeId> {
-    names.iter().map(|n| NodeId::new(n)).collect()
-}
+mod common;
+use common::{Fake, WAIT, identity, ids, policy, stranger, t};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_controller_scans_and_cleans_every_machine_it_may() {
@@ -402,4 +306,78 @@ async fn watching_machines_reports_up_down_and_up_again() {
         Arc::new(Fake::default()),
     );
     until(&mut laptop, church_actor::PeerState::Up).await;
+}
+
+/// The promise the whole fleet leans on, with a **real restart in the middle**: the agent ran a
+/// clean, its acknowledgement never reached the controller, the agent restarted, and the
+/// controller sent the same question again. With the answered-questions file the new life
+/// knows it already ran it. (Plain transport: a sealed session does not survive a restart
+/// without its saved channel state, which would hide what is being tested here.)
+async fn restart_mid_clean(with_file: bool) -> u32 {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = dir.path().join("seen.log");
+    let net = MemoryNetwork::new();
+    let laptop = Arc::new(Fake::default());
+    let start = |net: &MemoryNetwork| {
+        if with_file {
+            cleansys_fleet::fleet::serve_with(
+                net.endpoint(&NodeId::new("laptop")),
+                policy("laptop", &["boss"]),
+                laptop.clone(),
+                &seen,
+            )
+            .unwrap()
+        } else {
+            serve(
+                net.endpoint(&NodeId::new("laptop")),
+                policy("laptop", &["boss"]),
+                laptop.clone(),
+            )
+        }
+    };
+    let first = start(&net);
+    let boss = Fleet::new("boss", net.endpoint(&NodeId::new("boss")), ids(&["laptop"]));
+    // Every acknowledgement is lost: the controller keeps resending.
+    net.drop_next_acks(1_000_000);
+    let ask = tokio::spawn(async move {
+        boss.ask_all(
+            Ask::Clean {
+                selection: Selection::recommended(),
+            },
+            Duration::from_secs(3),
+        )
+        .await
+    });
+    for _ in 0..500 {
+        if *laptop.cleans.lock().unwrap() >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(*laptop.cleans.lock().unwrap(), 1, "the first life ran it");
+    // The machine restarts; the network recovers; the controller's resend arrives.
+    drop(first);
+    let _second = start(&net);
+    net.drop_next_acks(0);
+    // The report of that clean is lost with the old life (the deduplicated resend gets no second
+    // answer): the controller times out and must scan to learn what happened. What matters is
+    // that the clean itself did not run again.
+    let _ = ask.await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    *laptop.cleans.lock().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clean_is_not_run_again_by_an_agent_that_restarted_before_the_controller_heard() {
+    assert_eq!(
+        restart_mid_clean(true).await,
+        1,
+        "remembered across the restart"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_the_answered_questions_file_the_same_restart_runs_the_clean_twice() {
+    // The negative control: it shows the test above can fail, and so what the file buys.
+    assert_eq!(restart_mid_clean(false).await, 2);
 }
