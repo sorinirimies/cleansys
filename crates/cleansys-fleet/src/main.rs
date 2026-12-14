@@ -1,7 +1,8 @@
 //! `cleansys-fleet`: run the agent on each machine, ask all of them from any one.
 //!
 //! ```text
-//! cleansys-fleet key                         # once: make the shared key, copy it to every machine
+//! cleansys-fleet identity                    # once per machine: make its identity, print who it is
+//! cleansys-fleet trust desk <public>         # on the machines that should hear `desk` (and back)
 //! cleansys-fleet agent --broker mqtt.lan     # on every machine (read-only by default)
 //! cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk
 //! cleansys-fleet status --broker mqtt.lan --machines laptop,desk,nas
@@ -9,17 +10,20 @@
 //! cleansys-fleet clean  --broker mqtt.lan --machines laptop,desk --recommended
 //! ```
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use church_actor::{Authenticated, MqttTransport, NodeId, mqtt_client::TlsOptions};
+use church_actor::{MqttTransport, NodeId, Sealed, mqtt_client::TlsOptions};
 use clap::{Args, Parser, Subcommand};
 use cleansys_core::{Risk, format_size};
 use cleansys_fleet::agent::{Engine, Policy};
 use cleansys_fleet::fleet::serve_with;
 use cleansys_fleet::fleet::{Fleet, Reached};
+use cleansys_fleet::identity::{
+    Home, Peers, create_identity, fingerprint, hex, load_identity, parse_public, secure,
+};
 use cleansys_fleet::protocol::{Answer, Ask, Selection};
 
 /// Scan and clean all your machines from one place.
@@ -32,13 +36,39 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Make a new shared key (32 random bytes) at --key-file; copy it to every machine.
-    Key {
-        #[arg(long)]
-        key_file: Option<PathBuf>,
-        /// Replace an existing key (every machine then needs the new one).
+    /// Make this machine's identity (once) and print the line other machines trust it by.
+    Identity {
+        /// This machine's name as the others will know it (default: the host name).
+        #[arg(long, env = "CLEANSYS_FLEET_NAME")]
+        name: Option<String>,
+        /// Replace an existing identity (every machine must then trust the new one).
         #[arg(long)]
         force: bool,
+        #[command(flatten)]
+        dir: Dir,
+    },
+    /// Trust the machine `name` that holds `public` (what `identity` printed there). Check the
+    /// fingerprint with its owner first.
+    Trust {
+        name: String,
+        /// The public identity (hex), as printed by `cleansys-fleet identity` on that machine.
+        public: String,
+        /// The fingerprint its owner read out to you: refuses the identity when it differs.
+        #[arg(long)]
+        fingerprint: Option<String>,
+        #[command(flatten)]
+        dir: Dir,
+    },
+    /// Stop trusting a machine.
+    Untrust {
+        name: String,
+        #[command(flatten)]
+        dir: Dir,
+    },
+    /// The machines this one trusts, with their fingerprints.
+    Peers {
+        #[command(flatten)]
+        dir: Dir,
     },
     /// Answer questions from controllers until stopped (run it on every machine).
     Agent {
@@ -74,9 +104,30 @@ struct Net {
     /// This node's name (default: the host name).
     #[arg(long, env = "CLEANSYS_FLEET_NAME")]
     name: Option<String>,
-    /// The shared key (default: ~/.config/cleansys/fleet.key).
-    #[arg(long, env = "CLEANSYS_FLEET_KEY_FILE")]
-    key_file: Option<PathBuf>,
+    #[command(flatten)]
+    dir: Dir,
+}
+
+impl Net {
+    fn home(&self) -> Result<Home> {
+        self.dir.home()
+    }
+}
+
+/// Where the identity and the trusted machines are kept.
+#[derive(Debug, Args)]
+struct Dir {
+    /// Default: the `CleanSys` config folder.
+    #[arg(long = "dir", env = "CLEANSYS_FLEET_DIR")]
+    path: Option<PathBuf>,
+}
+
+impl Dir {
+    fn home(&self) -> Result<Home> {
+        self.path
+            .as_ref()
+            .map_or_else(Home::default_dir, |d| Ok(Home::new(d)))
+    }
 }
 
 #[derive(Debug, Args)]
@@ -123,10 +174,6 @@ impl Ask_ {
     }
 }
 
-fn default_key_file() -> Result<PathBuf> {
-    Ok(cleansys_core::settings::settings_dir()?.join("fleet.key"))
-}
-
 fn host_name() -> String {
     std::env::var("CLEANSYS_HOSTNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -138,82 +185,12 @@ fn host_name() -> String {
         .unwrap_or_else(|| "machine".to_string())
 }
 
-/// Read the shared key: hex, at least 32 bytes, not readable by others (Unix).
-fn read_key(path: &Path) -> Result<Vec<u8>> {
-    let text = std::fs::read_to_string(path).with_context(|| {
-        format!(
-            "no fleet key at {} — make one with `cleansys-fleet key` and copy it to every machine",
-            path.display()
-        )
-    })?;
-    let key = decode_hex(text.trim()).context("the fleet key is not hex")?;
-    if key.len() < 32 {
-        bail!("the fleet key is too short ({} bytes, need 32)", key.len());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(path)?.permissions().mode();
-        if mode & 0o077 != 0 {
-            bail!(
-                "{} can be read by other users (mode {:o}): `chmod 600 {}`",
-                path.display(),
-                mode & 0o777,
-                path.display()
-            );
-        }
-    }
-    Ok(key)
-}
-
-fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
-        .collect()
-}
-
-fn new_key(path: &Path, force: bool) -> Result<()> {
-    if path.exists() && !force {
-        bail!("{} exists already (--force replaces it)", path.display());
-    }
-    let mut key = [0u8; 32];
-    getrandom::fill(&mut key).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
-    let hex = key.iter().fold(String::with_capacity(64), |mut h, b| {
-        use std::fmt::Write;
-        let _ = write!(h, "{b:02x}");
-        h
-    });
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        writeln!(f, "{hex}")?;
-    }
-    #[cfg(not(unix))]
-    std::fs::write(path, format!("{hex}\n"))?;
-    println!(
-        "New fleet key at {}. Copy it (same path, mode 600) to every machine.",
-        path.display()
-    );
-    Ok(())
-}
-
-/// The signed MQTT transport of node `name`.
-fn transport(net: &Net, name: &str) -> Result<Authenticated<MqttTransport>> {
-    let key = read_key(&net.key_file.clone().map_or_else(default_key_file, Ok)?)?;
+/// The sealed MQTT transport of node `name`, trusting the machines in `peers.txt`.
+fn transport(net: &Net, name: &str) -> Result<Arc<Sealed<MqttTransport>>> {
+    cleansys_fleet::identity::check_name(name)?;
+    let home = net.home()?;
+    let identity = load_identity(&home.identity())?;
+    let peers = Peers::load(&home.peers())?;
     let (host, port) = match net.broker.rsplit_once(':') {
         Some((h, p)) => (h.to_string(), p.parse().context("bad broker port")?),
         None => (net.broker.clone(), if net.tls { 8883 } else { 1883 }),
@@ -224,7 +201,18 @@ fn transport(net: &Net, name: &str) -> Result<Authenticated<MqttTransport>> {
     } else {
         MqttTransport::connect(&id, &host, port)
     };
-    Ok(Authenticated::new(mqtt, &id, &key))
+    secure(mqtt, name, identity, &peers, Some(&home.channel_state()))
+}
+
+/// Refuse a name that is not a trusted machine: nothing it says could be heard anyway.
+fn must_be_trusted(peers: &Peers, who: &str, what: &str) -> Result<()> {
+    if peers.contains(who) {
+        return Ok(());
+    }
+    bail!(
+        "{what} `{who}` is not trusted here: `cleansys-fleet trust {who} <its public identity>` \
+         (it prints that with `cleansys-fleet identity`)"
+    )
 }
 
 fn risk(s: &str) -> Result<Risk> {
@@ -245,6 +233,10 @@ async fn ask(a: &Ask_, what: Ask) -> Result<()> {
         .name
         .clone()
         .unwrap_or_else(|| format!("{}-ctl", host_name()));
+    let peers = Peers::load(&a.net.home()?.peers())?;
+    for m in &a.machines {
+        must_be_trusted(&peers, m, "machine")?;
+    }
     let machines = a.machines.iter().map(|m| NodeId::new(m)).collect();
     let fleet = Fleet::new(&name, transport(&a.net, &name)?, machines);
     let answers = fleet.ask_all(what, Duration::from_secs(a.wait)).await;
@@ -325,8 +317,75 @@ async fn ask(a: &Ask_, what: Ask) -> Result<()> {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Key { key_file, force } => {
-            new_key(&key_file.map_or_else(default_key_file, Ok)?, force)
+        Command::Identity { name, force, dir } => {
+            let home = dir.home()?;
+            let name = name.unwrap_or_else(host_name);
+            cleansys_fleet::identity::check_name(&name)?;
+            let path = home.identity();
+            let identity = if path.exists() && !force {
+                load_identity(&path)?
+            } else {
+                let i = create_identity(&path, force)?;
+                eprintln!("New identity at {} (keep it private).", path.display());
+                i
+            };
+            let public = identity.public();
+            println!("machine      {name}");
+            println!("fingerprint  {}", fingerprint(&public));
+            println!();
+            println!("On every machine that should hear this one, run:");
+            println!("  cleansys-fleet trust {name} {}", hex(&public.to_bytes()));
+            println!("and read the fingerprint out to be sure (or add --fingerprint).");
+            Ok(())
+        }
+        Command::Trust {
+            name,
+            public,
+            fingerprint: want,
+            dir,
+        } => {
+            let public = parse_public(&public)?;
+            let got = fingerprint(&public);
+            if let Some(want) = want
+                && want.replace(['-', ' '], "").to_lowercase() != got.replace('-', "")
+            {
+                bail!("the fingerprint of that identity is {got}, not {want}: not trusted");
+            }
+            let home = dir.home()?;
+            let mut peers = Peers::load(&home.peers())?;
+            let replaced = peers.trust(&name, public)?;
+            peers.save(&home.peers())?;
+            println!(
+                "{} {name} ({got})",
+                if replaced {
+                    "Now trusting the new identity of"
+                } else {
+                    "Trusting"
+                }
+            );
+            Ok(())
+        }
+        Command::Untrust { name, dir } => {
+            let home = dir.home()?;
+            let mut peers = Peers::load(&home.peers())?;
+            if !peers.distrust(&name) {
+                bail!("`{name}` was not trusted");
+            }
+            peers.save(&home.peers())?;
+            println!("No longer trusting {name}. Restart a running agent for it to take effect.");
+            Ok(())
+        }
+        Command::Peers { dir } => {
+            let peers = Peers::load(&dir.home()?.peers())?;
+            if peers.is_empty() {
+                println!(
+                    "No machine is trusted yet: `cleansys-fleet trust <name> <public identity>`."
+                );
+            }
+            for (name, public) in peers.iter() {
+                println!("{name:<16} {}", fingerprint(public));
+            }
+            Ok(())
         }
         Command::Agent {
             net,
@@ -338,16 +397,23 @@ async fn main() -> Result<()> {
                 bail!("--allow-clean needs at least one --controller (who may clean this machine)");
             }
             let name = net.name.clone().unwrap_or_else(host_name);
+            let home = net.home()?;
+            let peers = Peers::load(&home.peers())?;
+            for c in &controllers {
+                must_be_trusted(&peers, c, "controller")?;
+            }
             let policy = Policy {
                 name: name.clone(),
                 cleaners: controllers.iter().map(|c| NodeId::new(c)).collect(),
                 allow_clean,
                 max_risk: risk(&max_risk)?,
             };
-            let seen = cleansys_core::settings::settings_dir()
-                .ok()
-                .map(|d| d.join("fleet-seen.bin"));
-            let _agent = serve_with(transport(&net, &name)?, policy, Arc::new(Engine), seen);
+            let _agent = serve_with(
+                transport(&net, &name)?,
+                policy,
+                Arc::new(Engine),
+                Some(home.seen()),
+            );
             eprintln!(
                 "cleansys agent `{name}` on {}: {}",
                 net.broker,
@@ -380,25 +446,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_are_hex_long_enough_and_private() {
-        assert_eq!(decode_hex("00ff10"), Some(vec![0, 255, 16]));
-        assert_eq!(decode_hex("0"), None);
-        assert_eq!(decode_hex("zz"), None);
-        let d = std::env::temp_dir().join(format!("cs-fleet-key-{}", std::process::id()));
-        let p = d.join("fleet.key");
-        new_key(&p, false).unwrap();
-        assert!(new_key(&p, false).is_err(), "never replaced by accident");
-        assert_eq!(read_key(&p).unwrap().len(), 32);
-        std::fs::write(&p, "abcd\n").unwrap();
-        assert!(read_key(&p).unwrap_err().to_string().contains("too short"));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            new_key(&p, true).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert!(read_key(&p).unwrap_err().to_string().contains("chmod 600"));
-        }
-        std::fs::remove_dir_all(&d).unwrap();
-        assert!(risk("caution").is_err() && risk("moderate").is_ok());
+    fn caution_is_never_remote_and_untrusted_names_are_refused_with_the_fix() {
+        assert!(risk("caution").is_err() && risk("moderate").is_ok() && risk("safe").is_ok());
+        let e = must_be_trusted(&Peers::default(), "nas", "machine")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("cleansys-fleet trust nas"), "{e}");
     }
 }

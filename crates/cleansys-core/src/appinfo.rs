@@ -120,7 +120,14 @@ mod tests {
         assert!(title().starts_with("CleanSys v"));
         assert_eq!(GITHUB_PROFILE, format!("https://github.com/{GITHUB_USER}"));
         assert!(REPO_URL.starts_with(GITHUB_PROFILE), "{REPO_URL}");
-        assert_eq!(LICENSE, "MIT");
+        // The licence is whatever the workspace manifest says (it has changed before).
+        let manifest = include_str!("../../../Cargo.toml");
+        let declared = manifest
+            .lines()
+            .find_map(|l| l.trim_start().strip_prefix("license"))
+            .and_then(|l| l.split('"').nth(1))
+            .expect("the workspace manifest declares a license");
+        assert_eq!(LICENSE, declared);
     }
 
     #[test]

@@ -1,17 +1,19 @@
 //! Machines and controllers over church-actor's in-memory network: what the fleet promises,
-//! with frames lost and repeated, several controllers and a stranger without the key.
+//! with frames lost and repeated, several controllers and strangers (another identity, even
+//! one that claims a trusted name).
 #![allow(clippy::unwrap_used, reason = "test helpers: a failure should panic")]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use church_actor::{Authenticated, MemoryNetwork, NodeId};
+use church_actor::{Identity, MemoryNetwork, MemoryTransport, NodeId, Sealed};
 use cleansys_core::Risk;
 use cleansys_fleet::agent::{Policy, Runner};
 use cleansys_fleet::fleet::{Fleet, Reached, serve};
+use cleansys_fleet::identity::{Peers, secure};
 use cleansys_fleet::protocol::{Answer, Ask, CleanerReport, Selection};
 
-const KEY: &[u8] = b"a test key of at least thirty-two bytes!";
+const NAMES: [&str; 5] = ["laptop", "desk", "boss", "phone", "gone"];
 const WAIT: Duration = Duration::from_secs(10);
 
 /// A machine's engine that only counts what it is asked to run.
@@ -56,10 +58,52 @@ fn policy(name: &str, clean_by: &[&str]) -> Policy {
     }
 }
 
-/// Transport of node `name` on `net`, signed with `key`.
-fn t(net: &MemoryNetwork, name: &str, key: &[u8]) -> Authenticated<church_actor::MemoryTransport> {
-    let id = NodeId::new(name);
-    Authenticated::new(net.endpoint(&id), &id, key)
+/// One identity per machine, made once (a key exchange is not free).
+fn identity(name: &str) -> Identity {
+    static ALL: std::sync::OnceLock<Vec<[u8; 96]>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        NAMES
+            .iter()
+            .map(|_| Identity::generate().secret_bytes())
+            .collect()
+    });
+    let at = NAMES.iter().position(|n| *n == name).unwrap();
+    Identity::from_secret_bytes(&all[at])
+}
+
+/// Every machine trusts every other (their real identities).
+fn everyone() -> Peers {
+    let mut p = Peers::default();
+    for n in NAMES {
+        p.trust(n, identity(n).public()).unwrap();
+    }
+    p
+}
+
+type Sealed_ = Arc<Sealed<MemoryTransport>>;
+
+/// The sealed transport of machine `name` on `net`.
+fn t(net: &MemoryNetwork, name: &str) -> Sealed_ {
+    secure(
+        net.endpoint(&NodeId::new(name)),
+        name,
+        identity(name),
+        &everyone(),
+        None,
+    )
+    .unwrap()
+}
+
+/// A stranger: some other identity, **calling itself** `name`, trusting the real machines.
+fn stranger(net: &MemoryNetwork, name: &str) -> Sealed_ {
+    secure(
+        net.endpoint(&NodeId::new(name)),
+        name,
+        Identity::generate(),
+        &everyone(),
+        None,
+    )
+    .unwrap()
 }
 
 fn ids(names: &[&str]) -> Vec<NodeId> {
@@ -71,12 +115,12 @@ async fn a_controller_scans_and_cleans_every_machine_it_may() {
     let net = MemoryNetwork::new();
     let (laptop, desk) = (Arc::new(Fake::default()), Arc::new(Fake::default()));
     let _a = serve(
-        t(&net, "laptop", KEY),
+        t(&net, "laptop"),
         policy("laptop", &["boss"]),
         laptop.clone(),
     );
-    let _b = serve(t(&net, "desk", KEY), policy("desk", &[]), desk.clone());
-    let boss = Fleet::new("boss", t(&net, "boss", KEY), ids(&["laptop", "desk"]));
+    let _b = serve(t(&net, "desk"), policy("desk", &[]), desk.clone());
+    let boss = Fleet::new("boss", t(&net, "boss"), ids(&["laptop", "desk"]));
 
     let hello = boss.ask_all(Ask::Hello, WAIT).await;
     assert_eq!(hello.len(), 2);
@@ -127,11 +171,11 @@ async fn lost_and_repeated_frames_never_run_a_clean_twice() {
     let net = MemoryNetwork::new();
     let laptop = Arc::new(Fake::default());
     let _a = serve(
-        t(&net, "laptop", KEY),
+        t(&net, "laptop"),
         policy("laptop", &["boss"]),
         laptop.clone(),
     );
-    let boss = Fleet::new("boss", t(&net, "boss", KEY), ids(&["laptop"]));
+    let boss = Fleet::new("boss", t(&net, "boss"), ids(&["laptop"]));
     net.drop_next(1);
     net.duplicate_next(3);
     let r = boss
@@ -159,12 +203,12 @@ async fn two_controllers_at_once_are_served_one_after_the_other() {
     let net = MemoryNetwork::new();
     let laptop = Arc::new(Fake::default());
     let _a = serve(
-        t(&net, "laptop", KEY),
+        t(&net, "laptop"),
         policy("laptop", &["boss", "phone"]),
         laptop.clone(),
     );
-    let boss = Fleet::new("boss", t(&net, "boss", KEY), ids(&["laptop"]));
-    let phone = Fleet::new("phone", t(&net, "phone", KEY), ids(&["laptop"]));
+    let boss = Fleet::new("boss", t(&net, "boss"), ids(&["laptop"]));
+    let phone = Fleet::new("phone", t(&net, "phone"), ids(&["laptop"]));
     let clean = || Ask::Clean {
         selection: Selection::recommended(),
     };
@@ -180,37 +224,71 @@ async fn two_controllers_at_once_are_served_one_after_the_other() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn without_the_key_a_node_cannot_even_ask() {
+async fn a_stranger_cannot_ask_even_under_the_name_of_a_trusted_controller() {
     let net = MemoryNetwork::new();
     let laptop = Arc::new(Fake::default());
     let _a = serve(
-        t(&net, "laptop", KEY),
+        t(&net, "laptop"),
         policy("laptop", &["boss"]),
         laptop.clone(),
     );
-    // The stranger even calls itself `boss`: without the key that buys nothing.
-    let stranger = Fleet::new(
-        "boss",
-        t(&net, "boss", b"another key, also thirty-two bytes long"),
-        ids(&["laptop"]),
-    );
-    let r = stranger
-        .ask_all(
-            Ask::Clean {
-                selection: Selection::recommended(),
-            },
-            Duration::from_secs(2),
-        )
-        .await;
-    assert!(matches!(&r[0].1, Reached::Unreachable(_)), "{r:?}");
+    // The stranger calls itself `boss`, the very controller that may clean: it holds some
+    // other identity, so the laptop drops everything it sends.
+    let imposter = Fleet::new("boss", stranger(&net, "boss"), ids(&["laptop"]));
+    for ask in [
+        Ask::Hello,
+        Ask::Clean {
+            selection: Selection::recommended(),
+        },
+    ] {
+        let r = imposter.ask_all(ask, Duration::from_secs(2)).await;
+        assert!(matches!(&r[0].1, Reached::Unreachable(_)), "{r:?}");
+    }
     assert_eq!(*laptop.cleans.lock().unwrap(), 0);
     assert_eq!(*laptop.scans.lock().unwrap(), 0);
+    // The real boss is heard.
+    let boss = Fleet::new("boss", t(&net, "boss"), ids(&["laptop"]));
+    let r = boss.ask_all(Ask::Hello, WAIT).await;
+    assert!(
+        matches!(&r[0].1, Reached::Answered(Answer::Hello(_))),
+        "{r:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_trusts_only_the_machines_it_was_told_about() {
+    let net = MemoryNetwork::new();
+    let laptop = Arc::new(Fake::default());
+    // The laptop was told about `boss` only: `phone` is a real fleet machine, but not trusted here.
+    let mut only_boss = Peers::default();
+    only_boss.trust("boss", identity("boss").public()).unwrap();
+    let id = NodeId::new("laptop");
+    let sealed = secure(
+        net.endpoint(&id),
+        "laptop",
+        identity("laptop"),
+        &only_boss,
+        None,
+    )
+    .unwrap();
+    let _a = serve(sealed, policy("laptop", &["boss", "phone"]), laptop.clone());
+    let phone = Fleet::new("phone", t(&net, "phone"), ids(&["laptop"]));
+    let r = phone.ask_all(Ask::Hello, Duration::from_secs(2)).await;
+    assert!(
+        matches!(&r[0].1, Reached::Unreachable(_)),
+        "naming it a controller is not enough: {r:?}"
+    );
+    let boss = Fleet::new("boss", t(&net, "boss"), ids(&["laptop"]));
+    assert!(matches!(
+        &boss.ask_all(Ask::Hello, WAIT).await[0].1,
+        Reached::Answered(_)
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_machine_that_is_off_is_reported_not_waited_for_forever() {
     let net = MemoryNetwork::new();
-    let boss = Fleet::new("boss", t(&net, "boss", KEY), ids(&["gone"]));
+    let boss = Fleet::new("boss", t(&net, "boss"), ids(&["gone"]));
     let r = boss.ask_all(Ask::Hello, Duration::from_millis(500)).await;
     assert!(matches!(&r[0].1, Reached::Unreachable(_)), "{r:?}");
 }
@@ -225,12 +303,12 @@ async fn an_agent_keeps_its_memory_of_answered_questions_in_a_file() {
     let net = MemoryNetwork::new();
     let laptop = Arc::new(Fake::default());
     let _agent = cleansys_fleet::fleet::serve_with(
-        t(&net, "laptop", KEY),
+        t(&net, "laptop"),
         policy("laptop", &["boss"]),
         laptop.clone(),
         Some(seen.clone()),
     );
-    let boss = Fleet::new("boss", t(&net, "boss", KEY), ids(&["laptop"]));
+    let boss = Fleet::new("boss", t(&net, "boss"), ids(&["laptop"]));
     assert!(!seen.exists());
     let r = boss
         .ask_all(

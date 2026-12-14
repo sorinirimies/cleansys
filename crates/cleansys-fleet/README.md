@@ -8,32 +8,40 @@ at-least-once, de-duplicated delivery) and the [CleanSys](../../README.md) engin
 ```sh
 cargo install cleansys-fleet
 
-cleansys-fleet key                                   # once; copy ~/.config/cleansys/fleet.key (mode 600) to every machine
-cleansys-fleet agent --broker mqtt.lan               # on every machine: scan only
-cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk   # this machine may be cleaned by `desk`
+# once on every machine: make its identity (kept private, mode 600) and see who it is
+cleansys-fleet identity                      # prints a `cleansys-fleet trust <name> <public identity>` line
+
+# on the machines that should hear it (read the fingerprint out to be sure):
+cleansys-fleet trust desk <public identity> --fingerprint 1a2b-3c4d-…
+
+cleansys-fleet agent --broker mqtt.lan                                   # on every machine: scan only
+cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk   # `desk` may clean this one
 
 cleansys-fleet status --broker mqtt.lan --machines laptop,nas,desk
 cleansys-fleet scan   --broker mqtt.lan --machines laptop,nas --recommended
 cleansys-fleet clean  --broker mqtt.lan --machines laptop,nas --recommended --name desk
+cleansys-fleet peers                         # who this machine trusts; `untrust <name>` to revoke
 ```
 
 `CLEANSYS_FLEET_BROKER`, `CLEANSYS_FLEET_MACHINES`, `CLEANSYS_FLEET_NAME` and
-`CLEANSYS_FLEET_KEY_FILE` save typing. `--tls` talks to the broker over TLS (port 8883).
-Any MQTT 3.1.1/5 broker works (Mosquitto, EMQX, `stem-mqtt-broker`).
+`CLEANSYS_FLEET_DIR` save typing. `--tls` talks to the broker over TLS (port 8883).
+Any MQTT 3.1.1/5 broker works (Mosquitto, EMQX, `stem-mqtt-broker`); the broker is not
+trusted with anything: it only carries sealed frames.
 
 ## Safety
 
 | Rule | Where it is decided |
 |---|---|
-| Every frame is signed with the shared key (HMAC-SHA256); without it a node can't even ask | the transport |
+| Every machine has its own identity; frames are sealed per pair of machines (X25519 + ML-KEM-768, a key per frame, replays refused). Only machines trusted by name *and* identity are heard, and a machine can only speak in its own name | the transport (church-seal) |
 | Scanning is a dry run and open to every key holder | the machine |
 | Cleaning is off; `--allow-clean` turns it on for the `--controller` nodes named | the machine, before the question reaches the engine |
 | Never a root cleaner, never one riskier than `--max-risk` (`safe`; at most `moderate`: `caution` is never run remotely) | the machine |
 | One question at a time per machine: two controllers never clean one machine at once | the agent is an actor |
-| A question resent after a lost frame is asked once: no clean runs twice | church-actor de-duplication |
+| A question resent after a lost frame is asked once: no clean runs twice | church-actor de-duplication, kept in a file across restarts |
 
-The key proves a frame came from *a* fleet member, and the name it claims is only as
-trustworthy as every key holder: give the key only to your own machines.
+`--controller desk` means *that* desk: an imposter calling itself `desk` holds another
+identity, so the machine drops everything it sends. Trusting a machine is deliberate
+(`trust`, with its fingerprint); `untrust` and restart the agent to revoke it.
 
 ## How it works
 
@@ -47,4 +55,4 @@ Tests run agents and controllers over church-actor's in-memory network (with los
 repeated frames, two controllers at once, a stranger with another key) and the real
 binary over a real broker started in the test, in sandboxed homes.
 
-MIT.
+MIT OR Apache-2.0.

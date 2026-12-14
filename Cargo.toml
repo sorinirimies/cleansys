@@ -39,12 +39,13 @@ glob        = "0.3"
 rayon       = "1.12"
 # Resilience patterns, sagas and an injectable clock (github.com/sorinirimies/church).
 # Default features off: no tokio in the core.
-church-resilience = { version = "0.9", default-features = false, features = ["std"] }
-church-saga       = { version = "0.9", default-features = false }
-church-clock      = { version = "0.9", default-features = false, features = ["std"] }
+church-resilience = { version = "0.11", default-features = false, features = ["std"] }
+church-saga       = { version = "0.11", default-features = false }
+church-clock      = { version = "0.11", default-features = false, features = ["std"] }
 # Fleet: actors and nodes over MQTT, frames signed with a shared key.
-church-actor      = { version = "0.9", features = ["mqtt", "auth"] }
-church-schedule   = { version = "0.9" }
+church-actor      = { version = "0.11", features = ["mqtt", "secure"] }
+church-seal       = { version = "0.11" }
+church-schedule   = { version = "0.11" }
 
 # TUI (Ratatui)
 ratatui       = "0.30"
@@ -115,6 +116,24 @@ unwrap_used = "warn"
 
 [profile.dev]
 opt-level = 0
+
+# The fleet's key exchange (ML-KEM) is far too slow unoptimised: tests would take minutes.
+[profile.dev.package.ml-kem]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.x25519-dalek]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
 
 [profile.release]
 opt-level     = 3

@@ -5,7 +5,7 @@
 //! [`Policy`], decided on the machine and never by the asker:
 //!
 //! - scanning (a dry run) is allowed to every node that can reach it (the transport
-//!   already demands the shared key);
+//!   already demands a trusted identity);
 //! - cleaning is off unless the machine turned it on **and** named the controller;
 //! - never a root cleaner, never one riskier than [`Policy::max_risk`] (at most
 //!   `moderate`: a `caution` cleaner removes models or user data and is never run remotely).
@@ -120,7 +120,7 @@ impl Runner for Engine {
 }
 
 /// Whether node `from` may ask `q` at all. The node checks this **before** the question
-/// reaches the actor, with the sender the transport vouches for (the shared key): a
+/// reaches the actor, with the sender the transport vouches for (its sealed identity): a
 /// refused clean never runs, and the asker is told at once.
 pub fn permitted(policy: &Policy, from: &NodeId, q: &Question) -> bool {
     match q.ask {

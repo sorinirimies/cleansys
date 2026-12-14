@@ -225,7 +225,8 @@ An agent runs on every machine; any machine (or several) asks them all at once. 
 through an MQTT broker (Mosquitto, EMQX, `stem-mqtt-broker`; `--tls` for port 8883).
 
 ```sh
-cleansys-fleet key                                    # once; copy ~/.config/cleansys/fleet.key (mode 600) to every machine
+cleansys-fleet identity                               # once per machine: prints a `trust` line and a fingerprint
+cleansys-fleet trust desk <public identity>           # on the machines that should hear `desk` (and `desk` trusts them back)
 cleansys-fleet agent --broker mqtt.lan                # every machine; scan only
 cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk
 cleansys-fleet status --broker mqtt.lan --machines laptop,nas,desk
@@ -249,7 +250,7 @@ Restart=on-failure
 WantedBy=default.target
 ```
 
-- Without the key a node can't even ask (HMAC-SHA256 on every frame).
+- Every machine has its own identity (`~/.config/cleansys/fleet-identity.key`, mode 600) and a list of machines it trusts (`fleet-peers.txt`). Frames are sealed per pair (X25519 + ML-KEM-768): a machine can only speak in its own name, so `--controller desk` means that very desk. Compare fingerprints when you trust a machine (`trust … --fingerprint`); `untrust` + restart the agent revokes it.
 - Scanning is a dry run. Cleaning is off unless the machine itself says `--allow-clean --controller <name>`; a refused clean never reaches the engine.
 - Never a root cleaner, never above `--max-risk` (`safe`; `moderate` at most; `caution` is never run remotely).
 - One question at a time per machine (the agent is an actor), so two controllers never clean one machine at once; a question resent after a lost frame runs once.
