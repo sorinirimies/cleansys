@@ -289,6 +289,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // the paths are Unix paths; on Windows `/home/ann` is not absolute
     fn the_trash_follows_the_freedesktop_rules() {
         let home = Some(PathBuf::from("/home/ann"));
         assert_eq!(

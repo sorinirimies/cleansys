@@ -146,6 +146,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // the paths are Unix paths; on Windows `/home/ann` is not absolute
     fn ordinary_absolute_paths_are_not_protected_even_next_to_protected_ones() {
         // Mutation testing found that nothing asserted this: a check that protected
         // everything would have passed every test.
@@ -163,6 +164,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // the paths are Unix paths; on Windows `/home/ann` is not absolute
     fn the_home_and_every_folder_above_it_are_protected_whatever_the_depth() {
         // Deep enough that no folder above it is in the system list (found by mutation testing).
         let home = Path::new("/srv/people/ann/home");
