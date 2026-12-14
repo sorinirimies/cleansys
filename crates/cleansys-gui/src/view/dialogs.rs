@@ -1,5 +1,5 @@
 //! Modal dialogs: sudo password, run confirmation, Administrator notice, preview,
-//! the Overview (dashboard) and the disk usage browser.
+//! the Overview (dashboard), the disk usage browser and the fleet's machines.
 
 use cleansys_core::format_size;
 use iced::widget::{Space, button, column, container, row, rule, scrollable, text, text_input};
@@ -617,6 +617,162 @@ pub(super) fn usage_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Eleme
             .on_press_maybe((!state.usage_deleting).then_some(Message::CloseUsage)),
     ]);
 
+    let card = container(content).padding(8).style(surface_style(c));
+    modal_backdrop(card.into(), c)
+}
+
+/// Your other machines, live: the shared fleet [`cleansys_fleet::panel::Panel`] as a dialog —
+/// the same screen as the TUI's `M` and the web UI's `/machines`.
+pub(super) fn machines_dialog<'a>(state: &'a CleanSysGui, c: &ThemeColors) -> Element<'a, Message> {
+    let c = *c;
+    let Some(p) = state.machines.as_ref() else {
+        return Space::new().into();
+    };
+    let snap = p.snapshot();
+    let me = p.me();
+    let mut body: Vec<Element<'a, Message>> = Vec::new();
+    if let Some(problem) = &p.problem {
+        body.push(text("No fleet yet").size(16).color(c.accent).into());
+        body.push(text(problem.clone()).size(13).color(c.text_primary).into());
+        body.push(
+            text("Set it up once: cleansys-fleet identity · trust · setup --broker <host> --machines a,b")
+                .size(12)
+                .color(c.muted)
+                .into(),
+        );
+    }
+    for (i, m) in snap.machines.iter().enumerate() {
+        let (dot, color) = match m.state_word() {
+            "up" => ("●", c.green),
+            "DOWN" => ("○", c.red),
+            _ => ("◌", c.muted),
+        };
+        let here = i == p.cursor;
+        let line = row![
+            text(dot).size(14).color(color),
+            text(m.name.clone())
+                .size(14)
+                .color(c.text_primary)
+                .width(Length::Fixed(130.0)),
+            text(m.state_word())
+                .size(12)
+                .color(color)
+                .width(Length::Fixed(46.0)),
+            text(m.about(&me))
+                .size(12)
+                .color(c.muted)
+                .width(Length::Fill),
+            text(m.status_line()).size(12).color(c.accent),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        body.push(
+            button(
+                container(line)
+                    .padding([4, 8])
+                    .style(move |_t: &iced::Theme| container::Style {
+                        background: here.then(|| c.surface_highlight.into()),
+                        border: iced::Border {
+                            color: if here { c.accent } else { Color::TRANSPARENT },
+                            width: 1.0,
+                            radius: 4.0.into(),
+                        },
+                        ..Default::default()
+                    }),
+            )
+            .padding(0)
+            .style(button::text)
+            .on_press(Message::MachinesSelect(i))
+            .into(),
+        );
+    }
+    let (found, freed) = p.totals();
+    if p.problem.is_none() {
+        body.push(
+            text(format!(
+                "{} of {} up · {} reclaimable found · {} freed",
+                snap.up(),
+                snap.machines.len(),
+                format_size(found),
+                format_size(freed)
+            ))
+            .size(12)
+            .color(c.muted)
+            .into(),
+        );
+    }
+    let mut content = column![
+        row![
+            text("🖧 Machines").size(22).color(c.text_primary),
+            Space::new().width(Length::Fill),
+            text(format!("{} · as {me}", p.broker()))
+                .size(12)
+                .color(c.muted),
+        ]
+        .align_y(Alignment::Center),
+        rule::horizontal(1),
+    ]
+    .spacing(12)
+    .padding(28)
+    .width(Length::Fill);
+    if let Some(m) = &p.message {
+        content = content.push(text(m.clone()).size(13).color(c.accent));
+    }
+    if let Some(pending) = &p.pending {
+        content = content.push(
+            container(
+                column![
+                    text("Clean the recommended cleaners?")
+                        .size(16)
+                        .color(c.red),
+                    text(format!("On: {}", pending.machines.join(", ")))
+                        .size(13)
+                        .color(c.text_primary),
+                    text("Safe, user-land cleaners only; this runs on those machines, not here.")
+                        .size(12)
+                        .color(c.text_secondary),
+                    row![
+                        button(text("Clean"))
+                            .padding([6, 14])
+                            .style(clean_button_style(c))
+                            .on_press(Message::MachinesConfirm),
+                        button(text("Cancel"))
+                            .padding([6, 14])
+                            .style(action_button_style(c))
+                            .on_press(Message::MachinesCancel),
+                    ]
+                    .spacing(10),
+                ]
+                .spacing(6),
+            )
+            .padding(12)
+            .style(surface_style(c)),
+        );
+    }
+    content = content.push(scrollable(column(body).spacing(4)).height(Length::Fixed(300.0)));
+    let enabled = p.problem.is_none();
+    content = content.push(
+        row![
+            button(text("⟳ Refresh"))
+                .padding([8, 14])
+                .style(action_button_style(c))
+                .on_press_maybe(enabled.then_some(Message::MachinesRefresh)),
+            button(text("🔍 Scan all"))
+                .padding([8, 14])
+                .style(action_button_style(c))
+                .on_press_maybe(enabled.then_some(Message::MachinesScan)),
+            button(text("🧹 Clean…"))
+                .padding([8, 14])
+                .style(clean_button_style(c))
+                .on_press_maybe(enabled.then_some(Message::MachinesClean)),
+            Space::new().width(Length::Fill),
+            button(text("Close"))
+                .padding([8, 16])
+                .style(action_button_style(c))
+                .on_press(Message::CloseMachines),
+        ]
+        .spacing(8),
+    );
     let card = container(content).padding(8).style(surface_style(c));
     modal_backdrop(card.into(), c)
 }

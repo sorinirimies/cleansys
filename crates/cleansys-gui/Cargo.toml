@@ -21,6 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 cleansys-core = { workspace = true }
+cleansys-fleet = { workspace = true }
 iced          = { workspace = true }
 iced_fonts    = { workspace = true }
 anyhow        = { workspace = true }

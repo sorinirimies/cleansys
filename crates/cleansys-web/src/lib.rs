@@ -7,6 +7,7 @@
 //! | [`app`] | [`ServerOptions`], router, DNS-rebinding guard, [`serve`] |
 //! | [`state`] | shared state: scan results, selection, the clean run (framework-free) |
 //! | [`pages`] | the pages and form routes |
+//! | [`machines`] | the fleet's machines page (`/machines`, the shared fleet panel) |
 //! | [`usage`] | the disk usage page (`/usage`, the shared core browser) |
 //! | [`components`] | reusable view components |
 //! | [`keys`] | keyboard shortcuts: the page script and the `?` help |
@@ -28,6 +29,7 @@ pub mod app;
 pub mod components;
 pub mod dashboard;
 pub mod keys;
+pub mod machines;
 pub mod pages;
 pub mod state;
 pub mod style;

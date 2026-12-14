@@ -224,6 +224,10 @@ pub struct App {
     pub dashboard_open: bool,
     /// The disk-usage browser (`U`), when open.
     pub usage: Option<crate::usage_view::UsageView>,
+    /// The machines of the fleet (`M`), when open.
+    pub machines: Option<cleansys_fleet::panel::Panel>,
+    /// The last [`cleansys_fleet::panel::Panel::generation`] drawn.
+    machines_seen: u64,
     /// Graphical per-cleaner detail overlay (`v`).
     pub detail_open: bool,
     /// Graphical clean report overlay (opens when a run finishes, `P` reopens).
@@ -330,6 +334,8 @@ impl App {
             filter_active: false,
             dashboard_open: false,
             usage: None,
+            machines: None,
+            machines_seen: 0,
             detail_open: false,
             report_open: false,
             run_planned: 0,
@@ -1804,6 +1810,20 @@ impl App {
                 .usage
                 .as_ref()
                 .is_some_and(crate::usage_view::UsageView::loading)
+            || self
+                .machines
+                .as_ref()
+                .is_some_and(cleansys_fleet::panel::Panel::busy)
+    }
+
+    /// The machines screen changed since it was last drawn (a machine went up or down, an
+    /// answer arrived). Call every tick; `true` means draw.
+    pub fn machines_changed(&mut self) -> bool {
+        let Some(p) = &self.machines else {
+            return false;
+        };
+        let g = p.generation();
+        std::mem::replace(&mut self.machines_seen, g) != g
     }
 
     /// Some category has scanning switched off (its marker pulses).
@@ -1940,6 +1960,12 @@ impl App {
                     self.report_open = false;
                 }
                 _ => {}
+            }
+            return Ok(false);
+        }
+        if let Some(p) = self.machines.as_mut() {
+            if crate::machines_view::handle_key(p, key.code) {
+                self.machines = None;
             }
             return Ok(false);
         }
@@ -2221,6 +2247,10 @@ impl App {
             }
             // Graphical views
             (KeyCode::Char('D'), _) if !self.show_help => self.dashboard_open = true,
+            (KeyCode::Char('M'), _) if !self.show_help => {
+                self.machines = Some(cleansys_fleet::panel::Panel::open());
+                self.machines_seen = 0;
+            }
             (KeyCode::Char('U'), _) if !self.show_help => {
                 if let Some(home) = cleansys_core::cleaners::platform::home_dir() {
                     self.usage = Some(crate::usage_view::UsageView::open(home));

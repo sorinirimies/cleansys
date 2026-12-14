@@ -60,6 +60,7 @@ pub(super) fn render_help(f: &mut Frame, area: Rect, scroll: u16) -> u16 {
         l("     slow categories start off, a clean never waits for the scan)"),
         l("  D: Dashboard (disk, space by category/risk)   v: Charts for the highlighted cleaner"),
         l("  U: Disk usage — where did my disk go? (↑/↓, Enter opens a folder, ← goes up)"),
+        l("  M: Machines — your other computers, live; S scans them all, c cleans (asks first)"),
         l("  P: Report of the last clean (opens automatically when a clean finishes)"),
         l("  T: Theme picker (System follows your OS light/dark; ↑/↓ previews, Esc closes)"),
         l(""),

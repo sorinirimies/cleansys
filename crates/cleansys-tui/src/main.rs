@@ -350,7 +350,7 @@ fn run_tui() -> Result<()> {
             },
             Ok(Event::Tick) => {
                 // Progress of a running clean, the background scan and a preview.
-                let moving = app.update_animation();
+                let moving = app.update_animation() | app.machines_changed();
                 let run = app.poll_run();
                 let scan = app.poll_scan();
                 let preview = app.poll_preview();

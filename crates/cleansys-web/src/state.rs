@@ -161,8 +161,10 @@ pub struct Inner {
     /// The disk usage browser (`/usage`), behind its own lock: a delete in it may take a
     /// while and must not hold up every other page.
     usage: Arc<Mutex<Option<cleansys_core::engine::usage::Browser>>>,
-    /// Deleting from the disk usage page is allowed (a loopback server only).
-    usage_deletes: bool,
+    /// The server listens on this machine only: destructive pages are offered.
+    local_only: bool,
+    /// The fleet's machines panel (`/machines`), behind its own lock.
+    machines: Arc<Mutex<Option<cleansys_fleet::panel::Panel>>>,
 }
 
 /// Cheaply clonable handle to the shared state.
@@ -200,7 +202,8 @@ impl Shared {
             elevation_allowed: false,
             sudo_ok: false,
             usage: Arc::new(Mutex::new(None)),
-            usage_deletes: false,
+            local_only: false,
+            machines: Arc::new(Mutex::new(None)),
         })))
     }
 
@@ -344,15 +347,34 @@ impl Shared {
         Ok(())
     }
 
-    /// Allow (or forbid) deleting from the disk usage page. Only for a loopback-bound
-    /// server: anyone who can reach the page could remove any of your files.
-    pub fn allow_usage_deletes(&self, allowed: bool) {
-        self.lock().usage_deletes = allowed;
+    /// Mark the server as reachable from this machine only (a loopback address). Only then are
+    /// the destructive pages offered (deleting from `/usage`, cleaning machines from
+    /// `/machines`): anyone who can reach them could remove files.
+    pub fn set_local_only(&self, allowed: bool) {
+        self.lock().local_only = allowed;
     }
 
-    /// Whether the disk usage page may delete.
-    pub fn usage_deletes_allowed(&self) -> bool {
-        self.lock().usage_deletes
+    /// Whether the destructive pages are offered (see [`Self::set_local_only`]).
+    pub fn is_local_only(&self) -> bool {
+        self.lock().local_only
+    }
+
+    /// Work with the fleet's machines panel: opened (the saved fleet, nothing connects when
+    /// none is set up) the first time, then `f` runs.
+    pub fn machines<R>(&self, f: impl FnOnce(&mut cleansys_fleet::panel::Panel) -> R) -> R {
+        let cell = self.lock().machines.clone();
+        let mut g = cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(g.get_or_insert_with(cleansys_fleet::panel::Panel::open))
+    }
+
+    /// Use `panel` as the machines panel (the tests).
+    pub fn set_machines(&self, panel: cleansys_fleet::panel::Panel) {
+        let cell = self.lock().machines.clone();
+        *cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(panel);
     }
 
     /// Work with the disk usage browser: it is opened on `start` (default: the home

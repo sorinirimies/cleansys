@@ -85,6 +85,8 @@ pub fn ui(f: &mut Frame, app: &mut App) {
         render_preview(f, app, f.area());
     } else if app.report_open {
         crate::charts::render_report(f, app, f.area());
+    } else if let Some(p) = &app.machines {
+        crate::machines_view::render(f, p, f.area());
     } else if let Some(u) = &app.usage {
         crate::usage_view::render(f, u, f.area());
     } else if app.dashboard_open {
@@ -1669,6 +1671,7 @@ fn render_action_bar(f: &mut Frame, app: &App, area: Rect) {
         ("C", if long { "schedule" } else { "" }, t.accent),
         ("D", if long { "storage chart" } else { "" }, t.accent),
         ("U", if long { "disk usage" } else { "" }, t.accent),
+        ("M", if long { "machines" } else { "" }, t.accent),
         ("v", if long { "details" } else { "" }, t.accent),
         ("L", "log", t.accent),
         ("?", "help", t.accent),

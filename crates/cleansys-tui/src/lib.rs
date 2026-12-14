@@ -32,6 +32,9 @@ pub mod run;
 /// Disk-usage browser (`U`).
 pub mod usage_view;
 
+/// The fleet's machines (`M`).
+pub mod machines_view;
+
 /// Colour themes (every core preset plus "follow system").
 pub mod theme;
 

@@ -124,6 +124,7 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
             if let Some(b) = state.usage.as_mut() {
                 b.poll();
             }
+            // Nothing to pick up for the machines: their state is read when drawn.
             Task::none()
         }
         Message::WindowPreset(p) => resize_window(state, p.size()),
@@ -424,6 +425,52 @@ pub fn update(state: &mut CleanSysGui, message: Message) -> Task<Message> {
                 .chain(iced::widget::operation::select_all(crate::view::SEARCH_ID))
         }
         Message::UsageKey(k) => usage_key(state, k),
+        Message::OpenMachines => {
+            if state.machines.is_none() {
+                state.machines = Some(cleansys_fleet::panel::Panel::open());
+            }
+            Task::none()
+        }
+        Message::CloseMachines => {
+            state.machines = None;
+            Task::none()
+        }
+        Message::MachinesRefresh => {
+            if let Some(p) = state.machines.as_mut() {
+                p.refresh();
+            }
+            Task::none()
+        }
+        Message::MachinesScan => {
+            if let Some(p) = state.machines.as_mut() {
+                p.scan_all();
+            }
+            Task::none()
+        }
+        Message::MachinesClean => {
+            if let Some(p) = state.machines.as_mut() {
+                p.request_clean();
+            }
+            Task::none()
+        }
+        Message::MachinesConfirm => {
+            if let Some(p) = state.machines.as_mut() {
+                p.confirm_clean();
+            }
+            Task::none()
+        }
+        Message::MachinesCancel => {
+            if let Some(p) = state.machines.as_mut() {
+                p.cancel();
+            }
+            Task::none()
+        }
+        Message::MachinesSelect(i) => {
+            if let Some(p) = state.machines.as_mut() {
+                p.select(i);
+            }
+            Task::none()
+        }
         Message::OpenOverview => {
             state.overview_open = true;
             Task::none()
@@ -1154,6 +1201,13 @@ fn escape(state: &mut CleanSysGui) -> Task<Message> {
             update(state, Message::CloseSchedule)
         };
     }
+    if let Some(p) = state.machines.as_mut() {
+        if p.pending.is_some() {
+            p.cancel();
+            return Task::none();
+        }
+        return update(state, Message::CloseMachines);
+    }
     if let Some(b) = state.usage.as_mut() {
         if b.pending.is_some() {
             b.cancel_delete();
@@ -1334,6 +1388,72 @@ mod tests {
         // Esc doesn't close the browser while it deletes.
         let _ = update(&mut state, Message::Escape);
         assert!(state.usage.is_some());
+    }
+
+    #[test]
+    fn the_machines_screen_scans_confirms_before_cleaning_and_escape_unwinds_it() {
+        let mut demo = cleansys_fleet::demo::demo();
+        assert!(demo.settle());
+        let mut state = CleanSysGui::new();
+        state.machines = Some(demo.take_panel());
+        assert!(state.is_animating(), "live while open");
+        let ask = |state: &CleanSysGui| state.machines.as_ref().unwrap().pending.clone();
+        // Poll the state's own panel (the demo's was handed over).
+        let wait = |state: &CleanSysGui, ok: &dyn Fn(&cleansys_fleet::panel::Panel) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while std::time::Instant::now() < end && !ok(state.machines.as_ref().unwrap()) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(ok(state.machines.as_ref().unwrap()), "timed out");
+        };
+
+        let _ = update(&mut state, Message::MachinesRefresh);
+        let _ = update(&mut state, Message::MachinesSelect(1));
+        assert_eq!(state.machines.as_ref().unwrap().cursor, 1);
+        let _ = update(&mut state, Message::MachinesSelect(99));
+        assert_eq!(
+            state.machines.as_ref().unwrap().cursor,
+            1,
+            "out of range is ignored"
+        );
+
+        // A scan deletes nothing.
+        let _ = update(&mut state, Message::MachinesScan);
+        wait(&state, &|p| p.totals().0 > 0);
+        assert_eq!(
+            demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        // Clean asks first; Esc cancels the question before it closes the screen.
+        let _ = update(&mut state, Message::MachinesClean);
+        assert_eq!(ask(&state).unwrap().machines, ["laptop"]);
+        let _ = update(&mut state, Message::Escape);
+        assert!(ask(&state).is_none() && state.machines.is_some());
+        assert_eq!(
+            demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        // Yes: it runs on the laptop only.
+        let _ = update(&mut state, Message::MachinesClean);
+        let _ = update(&mut state, Message::MachinesConfirm);
+        wait(&state, &|p| p.totals().1 > 0);
+        assert_eq!(
+            demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(demo.nas.cleans.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = update(&mut state, Message::MachinesCancel); // nothing pending: harmless
+
+        // Esc closes the screen, and nothing keeps ticking once it is closed.
+        let _ = update(&mut state, Message::Escape);
+        assert!(state.machines.is_none() && !state.is_animating());
+        let _ = update(&mut state, Message::MachinesScan); // closed: ignored
+        let _ = update(&mut state, Message::OpenMachines);
+        assert!(state.machines.is_some());
+        let _ = update(&mut state, Message::CloseMachines);
+        assert!(state.machines.is_none());
     }
 
     #[test]

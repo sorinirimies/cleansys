@@ -10,7 +10,7 @@
 //! | `⌘⇧R` | tick the recommended cleaners | `r` |
 //! | `⌘P` | preview | `d` |
 //! | `⌘↩` | clean (asks first) | `Enter` |
-//! | `⌘D` · `⌘U` · `⌘K` | Overview · Disk usage · Schedule | `D` · `U` · `C` |
+//! | `⌘D` · `⌘U` · `⌘M` · `⌘K` | Overview · Disk usage · Machines · Schedule | `D` · `U` · `M` · `C` |
 //! | `⌘L` | activity log | `L` |
 //! | `⌘,` · `⌘I` · `⌘/` | Settings (lists these shortcuts) · About · Settings | `o` · `i` · `?` |
 //! | `Esc` | close the top dialog, else stop the scan, else clear the search | `Esc` |
@@ -84,6 +84,7 @@ fn command_shortcut(key: &Key, mods: Modifiers) -> Option<Message> {
         "p" => Message::RequestPreview,
         "d" => Message::OpenOverview,
         "u" => Message::OpenUsage,
+        "m" => Message::OpenMachines,
         "k" => Message::OpenSchedule,
         "l" => Message::ToggleLog,
         // ⌘/ opens Settings too: the shortcuts are listed there.
@@ -104,8 +105,8 @@ pub fn cheat_sheet() -> Vec<(String, &'static str)> {
         (format!("{m}P"), "preview (deletes nothing)"),
         (format!("{m}↩"), "clean (asks first)"),
         (
-            format!("{m}D · {m}U · {m}K"),
-            "Overview · Disk usage · Schedule",
+            format!("{m}D · {m}U · {m}M · {m}K"),
+            "Overview · Disk usage · Machines · Schedule",
         ),
         (format!("{m}L"), "activity log"),
         (format!("{m}, · {m}I"), "Settings · About"),
@@ -148,6 +149,7 @@ mod tests {
         let m = |s: &str, mods| shortcut(&ch(s), mods, false);
         same!(m("d", cmd()), Some(Message::OpenOverview));
         same!(m("u", cmd()), Some(Message::OpenUsage));
+        same!(m("m", cmd()), Some(Message::OpenMachines));
         same!(m("k", cmd()), Some(Message::OpenSchedule));
         same!(m("p", cmd()), Some(Message::RequestPreview));
         same!(m("l", cmd()), Some(Message::ToggleLog));

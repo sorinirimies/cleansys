@@ -78,7 +78,7 @@ fn view_of(b: &cleansys_core::engine::usage::Browser) -> UsageView {
 async fn usage_page(cx: &Cx) -> Result<impl View> {
     let st = shared(cx);
     let theme_idx = crate::theme::saved_index();
-    let deletes = st.usage_deletes_allowed();
+    let deletes = st.is_local_only();
     let v = st.usage(None, |b| view_of(b));
     let refresh = u32::from(v.measuring);
     Ok(view! {
@@ -182,7 +182,7 @@ async fn usage_restart(cx: &Cx) -> Result<SeeOther> {
 #[route(POST "/usage/delete")]
 async fn usage_delete(cx: &Cx, Form(f): Form<RowForm>) -> Result<SeeOther> {
     let st = shared(cx);
-    if st.usage_deletes_allowed() {
+    if st.is_local_only() {
         st.usage(None, |b| {
             b.select(f.i);
             if b.cursor == f.i {
@@ -211,7 +211,7 @@ async fn usage_cancel(cx: &Cx) -> Result<SeeOther> {
 #[route(POST "/usage/confirm")]
 async fn usage_confirm(cx: &Cx) -> Result<SeeOther> {
     let st = shared(cx);
-    if st.usage_deletes_allowed() {
+    if st.is_local_only() {
         // Deleting a big folder can take a while: not on the async workers.
         let _ = tokio::task::spawn_blocking(move || {
             let cfg = EngineConfig::load();

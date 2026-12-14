@@ -19,8 +19,8 @@ mod settings;
 mod widgets;
 
 use dialogs::{
-    admin_notice_dialog, confirm_run_dialog, overview_dialog, password_dialog, preview_dialog,
-    usage_dialog,
+    admin_notice_dialog, confirm_run_dialog, machines_dialog, overview_dialog, password_dialog,
+    preview_dialog, usage_dialog,
 };
 use schedule::schedule_dialog;
 use settings::settings_dialog;
@@ -50,6 +50,9 @@ pub fn view(state: &CleanSysGui) -> Element<'_, Message> {
     }
     if state.schedule_open {
         return schedule_dialog(state, &c);
+    }
+    if state.machines.is_some() {
+        return machines_dialog(state, &c);
     }
     if state.usage.is_some() {
         return usage_dialog(state, &c);
@@ -212,6 +215,17 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
     .padding([8, 12])
     .style(action_button_style(c))
     .on_press(Message::OpenOverview);
+    let machines_btn = button(
+        text(if layout == Layout::Narrow {
+            "🖧"
+        } else {
+            "🖧 Machines"
+        })
+        .size(13),
+    )
+    .padding([8, 12])
+    .style(action_button_style(c))
+    .on_press(Message::OpenMachines);
     let usage_btn = button(
         text(if layout == Layout::Narrow {
             "💽"
@@ -262,6 +276,7 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
                 schedule,
                 overview_btn,
                 usage_btn,
+                machines_btn,
                 settings_btn,
                 about_btn
             ]
@@ -279,6 +294,7 @@ fn header<'a>(state: &'a CleanSysGui, c: &ThemeColors, layout: Layout) -> Elemen
             schedule,
             overview_btn,
             usage_btn,
+            machines_btn,
             settings_btn,
             about_btn,
             theme_selector(state.theme_index, state.follow_system),
@@ -1331,6 +1347,23 @@ mod tests {
             1
         );
         let _ = view(&state);
+    }
+
+    #[test]
+    fn view_draws_the_machines_dialog_without_a_fleet_and_with_one() {
+        let mut state = CleanSysGui::new();
+        state.machines = Some(cleansys_fleet::panel::Panel::with_problem(
+            "no fleet set up".into(),
+        ));
+        let _ = view(&state); // the "how to set up" state
+        let mut demo = cleansys_fleet::demo::demo();
+        assert!(demo.settle());
+        state.machines = Some(demo.take_panel());
+        let _ = view(&state); // the machines
+        let p = state.machines.as_mut().unwrap();
+        p.request_clean();
+        assert!(p.pending.is_some());
+        let _ = view(&state); // the confirmation
     }
 
     #[test]

@@ -96,7 +96,7 @@ pub async fn serve(opts: ServerOptions) -> std::io::Result<()> {
     state.allow_elevation(elevation);
     // Deleting any file from the disk usage page: only when the page can't be reached
     // from another machine.
-    state.allow_usage_deletes(addr.ip().is_loopback());
+    state.set_local_only(addr.ip().is_loopback());
     println!("cleansys-web listening on http://{addr}");
     if !addr.ip().is_loopback() {
         eprintln!(

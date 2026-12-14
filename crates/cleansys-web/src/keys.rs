@@ -135,6 +135,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         targets: &["a[href='/usage']"],
     },
     Shortcut {
+        keys: &["M"],
+        label: "M",
+        what: "Machines (your other computers)",
+        targets: &["a[href='/machines']"],
+    },
+    Shortcut {
         keys: &["C"],
         label: "C",
         what: "Schedules (automatic cleaning)",

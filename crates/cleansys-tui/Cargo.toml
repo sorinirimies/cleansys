@@ -21,6 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 cleansys-core = { workspace = true }
+cleansys-fleet = { workspace = true }
 clap          = { workspace = true }
 colored       = { workspace = true }
 log           = { workspace = true }

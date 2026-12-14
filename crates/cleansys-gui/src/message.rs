@@ -160,6 +160,22 @@ pub enum Message {
     FocusSearch,
     /// A key for the disk usage browser (ignored when it is closed).
     UsageKey(crate::keys::UsageKey),
+    /// Open the Machines screen (the fleet, live).
+    OpenMachines,
+    /// Close it.
+    CloseMachines,
+    /// Ask every machine to describe itself again.
+    MachinesRefresh,
+    /// Scan every machine (a dry run).
+    MachinesScan,
+    /// Ask to clean (opens the confirmation).
+    MachinesClean,
+    /// Yes: clean the machines named in the confirmation.
+    MachinesConfirm,
+    /// No.
+    MachinesCancel,
+    /// Highlight machine `n`.
+    MachinesSelect(usize),
     /// Open the dashboard (what the last scan found, summed up).
     OpenOverview,
     /// Close the dashboard.

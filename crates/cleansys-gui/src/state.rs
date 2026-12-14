@@ -135,6 +135,8 @@ pub struct CleanSysGui {
     pub fullscreen: bool,
     /// The dashboard (disk use, reclaimable per category / risk / cleaner) is open.
     pub overview_open: bool,
+    /// The fleet's machines (`⌘M`), when open.
+    pub machines: Option<cleansys_fleet::panel::Panel>,
     /// The disk usage browser ("Where did my disk go?"), when open.
     pub usage: Option<cleansys_core::engine::usage::Browser>,
     /// A delete from the disk usage browser is being carried out.
@@ -232,6 +234,7 @@ impl CleanSysGui {
             expanded: Vec::new(),
             min_age_days: cleansys_core::engine::EngineConfig::load().min_age_days,
             overview_open: false,
+            machines: None,
             usage: None,
             usage_deleting: false,
             schedule_open: false,
@@ -519,6 +522,8 @@ impl CleanSysGui {
             || self.previewing
             || self.board.is_scanning()
             || self.usage_deleting
+            // The machines screen is live: it is read on every tick while it is open.
+            || self.machines.is_some()
             // The disk usage browser is picked up on the animation tick.
             || self
                 .usage

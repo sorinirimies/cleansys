@@ -915,7 +915,7 @@ async fn disk_usage_page_browses_the_home_folder_and_deletes_only_after_confirmi
     std::fs::write(junk.join("blob.bin"), vec![b'u'; 300_000]).unwrap();
 
     let state = Shared::new(test_categories());
-    state.allow_usage_deletes(true);
+    state.set_local_only(true);
     let addr = start_state(state).await;
 
     let page = usage_settled(addr).await;
@@ -963,7 +963,7 @@ async fn disk_usage_page_browses_the_home_folder_and_deletes_only_after_confirmi
 
 #[tokio::test]
 async fn disk_usage_page_offers_no_delete_unless_the_server_is_local_only() {
-    let addr = start().await; // `allow_usage_deletes` was never called
+    let addr = start().await; // `set_local_only` was never called
     let page = usage_settled(addr).await;
     assert!(!page.body.contains("/usage/delete"), "no delete buttons");
     assert!(
@@ -1037,7 +1037,7 @@ async fn every_shortcut_target_exists_on_some_page_and_the_help_is_on_every_page
     std::fs::create_dir_all(home.join("keys-dir")).unwrap();
     std::fs::write(home.join("keys-dir/f"), vec![0u8; 50_000]).unwrap();
     let state = Shared::new(test_categories());
-    state.allow_usage_deletes(true);
+    state.set_local_only(true);
     let addr = start_state(state).await;
     wait_for_scan(addr).await;
     // Tick something so Preview / Clean / the confirmation are live.
@@ -1092,4 +1092,162 @@ async fn every_shortcut_target_exists_on_some_page_and_the_help_is_on_every_page
     }
     let js = get(addr, "/app.js").await.body;
     assert!(js.contains("\"Escape\"") && js.contains("showModal"));
+}
+
+// ── machines page (/machines) ────────────────────────────────────────
+
+/// Load `/machines` until `ok(body)`.
+async fn machines_until(addr: SocketAddr, what: &str, ok: impl Fn(&str) -> bool) -> String {
+    for _ in 0..1500 {
+        let r = get(addr, "/machines").await;
+        if r.status == 200 && ok(&r.body) {
+            return r.body;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("/machines never showed: {what}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn machines_page_shows_the_fleet_live_scans_always_and_cleans_only_after_confirming() {
+    let mut demo = cleansys_fleet::demo::demo();
+    assert!(demo.settle(), "the demo machines came up");
+    let state = Shared::new(test_categories());
+    state.set_local_only(true);
+    state.set_machines(demo.take_panel());
+    let addr = start_state(state).await;
+
+    let page = machines_until(addr, "both up and described, gone down", |b| {
+        b.contains("laptop")
+            && b.contains("you may clean")
+            && b.contains("scan only")
+            && b.contains("DOWN")
+    })
+    .await;
+    assert!(
+        page.contains("gone") && page.contains("DOWN"),
+        "a machine that never started is down"
+    );
+    assert!(page.contains("2 of 3 up"), "{page}");
+    assert!(
+        page.contains("as <code>desk</code>") || page.contains("desk"),
+        "{page}"
+    );
+
+    // Scanning every machine is a dry run.
+    assert_eq!(post(addr, "/machines/scan", "").await.status, 303);
+    machines_until(addr, "both scanned", |b| {
+        b.matches("reclaimable").count() >= 3
+    })
+    .await;
+    assert_eq!(
+        demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    assert!(demo.laptop.scans.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+
+    // Cleaning asks first, names the machines, and cancelling runs nothing.
+    post(addr, "/machines/clean", "").await;
+    let ask = get(addr, "/machines").await.body;
+    assert!(
+        ask.contains("Clean the recommended cleaners?") && ask.contains("<b>laptop</b>"),
+        "{ask}"
+    );
+    // The confirmation names exactly the machine that is up and allows `desk`.
+    assert!(ask.contains("On: <b>laptop</b>"), "{ask}");
+    post(addr, "/machines/cancel", "").await;
+    assert!(
+        !get(addr, "/machines")
+            .await
+            .body
+            .contains("Clean the recommended")
+    );
+    assert_eq!(
+        demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "asking is not cleaning"
+    );
+
+    // Confirmed: it runs on the laptop only, and the nas (which does not allow `desk`) is not touched.
+    post(addr, "/machines/clean", "").await;
+    assert_eq!(post(addr, "/machines/confirm", "").await.status, 303);
+    // The row says "freed <size>" once the report is in (the footer always says "… freed").
+    machines_until(addr, "the clean reported", |b| {
+        b.contains("freed 2.") && !b.contains("cleaning…")
+    })
+    .await;
+    assert_eq!(
+        demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    assert_eq!(demo.nas.cleans.load(std::sync::atomic::Ordering::SeqCst), 0);
+    // A second confirmation with nothing pending does nothing.
+    post(addr, "/machines/confirm", "").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+
+    // Refresh is harmless; the footer links here; the shortcut `M` points here.
+    assert_eq!(post(addr, "/machines/refresh", "").await.status, 303);
+    assert!(get(addr, "/").await.body.contains("href=\"/machines\""));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn machines_page_never_offers_or_runs_a_clean_unless_the_server_is_local_only() {
+    let mut demo = cleansys_fleet::demo::demo();
+    assert!(demo.settle());
+    let state = Shared::new(test_categories()); // `set_local_only` never called
+    state.set_machines(demo.take_panel());
+    let addr = start_state(state).await;
+    let page = machines_until(addr, "described", |b| b.contains("you may clean")).await;
+    assert!(!page.contains("/machines/clean"), "no clean button: {page}");
+    assert!(page.contains("only offered when the server listens on this machine only"));
+    // Forged requests do nothing either.
+    post(addr, "/machines/clean", "").await;
+    post(addr, "/machines/confirm", "").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !get(addr, "/machines")
+            .await
+            .body
+            .contains("Clean the recommended")
+    );
+    assert_eq!(
+        demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    // Scanning still works.
+    post(addr, "/machines/scan", "").await;
+    machines_until(addr, "scanned", |b| b.contains("reclaimable")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn machines_page_without_a_fleet_says_how_to_set_one_up() {
+    let state = Shared::new(test_categories());
+    state.set_machines(cleansys_fleet::panel::Panel::with_problem(
+        "no fleet set up: `cleansys-fleet setup --broker <host> --machines a,b`".into(),
+    ));
+    let addr = start_state(state).await;
+    let r = get(addr, "/machines").await;
+    assert_eq!(r.status, 200);
+    assert!(
+        r.body.contains("No fleet yet") && r.body.contains("cleansys-fleet identity"),
+        "{}",
+        r.body
+    );
+    assert!(
+        !r.body.contains("http-equiv=\"refresh\""),
+        "nothing to refresh without a fleet"
+    );
+    for p in [
+        "/machines/refresh",
+        "/machines/scan",
+        "/machines/clean",
+        "/machines/confirm",
+        "/machines/cancel",
+    ] {
+        assert_eq!(post(addr, p, "").await.status, 303, "{p} is harmless");
+    }
 }

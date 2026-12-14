@@ -21,6 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 cleansys-core = { workspace = true }
+cleansys-fleet = { workspace = true }
 topcoat       = { workspace = true }
 tokio         = { workspace = true }
 serde         = { workspace = true }

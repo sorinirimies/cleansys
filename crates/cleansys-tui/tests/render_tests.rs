@@ -1075,3 +1075,117 @@ fn the_password_dialog_hides_what_is_behind_it_and_covers_other_dialogs() {
         );
     }
 }
+
+#[test]
+fn the_machines_screen_draws_and_closes_and_explains_a_missing_fleet() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    // Nothing is set up: the screen says how to (and never connects).
+    let mut app = app_with_categories();
+    app.persist = false;
+    app.machines = Some(cleansys_fleet::panel::Panel::with_problem(
+        "no fleet set up: `cleansys-fleet setup --broker <host> --machines a,b`".into(),
+    ));
+    let buf = draw(&mut app);
+    let text: String = (0..40)
+        .map(|y| {
+            (0..100)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+                + "\n"
+        })
+        .collect();
+    assert!(text.contains("Machines"), "{text}");
+    assert!(
+        text.contains("No fleet yet") && text.contains("cleansys-fleet setup"),
+        "{text}"
+    );
+    // Keys are the screen's while it is open; Esc closes it.
+    app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE))
+        .unwrap();
+    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE))
+        .unwrap();
+    assert!(app.machines.is_some(), "no key but Esc/q/M closes it");
+    assert!(!app.machines_changed() || app.machines.is_some());
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        .unwrap();
+    assert!(app.machines.is_none());
+}
+
+#[test]
+fn the_machines_screen_shows_a_live_fleet_asks_before_cleaning_and_redraws_on_change() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let key = |app: &mut App, c: KeyCode| {
+        app.handle_key(KeyEvent::new(c, KeyModifiers::NONE))
+            .unwrap();
+    };
+    let screen = |app: &mut App| -> String {
+        let buf = draw(app);
+        (0..40)
+            .map(|y| {
+                (0..100)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect()
+    };
+    let mut demo = cleansys_fleet::demo::demo();
+    assert!(demo.settle());
+    let mut app = app_with_categories();
+    app.persist = false;
+    app.machines = Some(demo.take_panel());
+    assert!(app.machines_changed(), "the first look always draws");
+    assert!(
+        !app.machines_changed(),
+        "and then only when something changed"
+    );
+
+    let text = screen(&mut app);
+    assert!(
+        text.contains("laptop") && text.contains("you may clean"),
+        "{text}"
+    );
+    assert!(text.contains("nas") && text.contains("scan only"), "{text}");
+    assert!(text.contains("gone"), "{text}");
+
+    // `S` scans every machine; the screen redraws when the answers arrive.
+    key(&mut app, KeyCode::Char('S'));
+    assert!(
+        app.is_busy(),
+        "asking: the spinner-free screen still wants ticks"
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !screen(&mut app).contains("reclaimable") {
+        assert!(std::time::Instant::now() < end, "no scan result");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(app.machines_changed(), "an answer arrived: draw");
+    assert_eq!(
+        demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+
+    // `c` asks, naming the machines; any other key says no.
+    key(&mut app, KeyCode::Char('c'));
+    let text = screen(&mut app);
+    assert!(
+        text.contains("Clean the recommended cleaners on laptop?"),
+        "{text}"
+    );
+    key(&mut app, KeyCode::Char('n'));
+    assert!(!screen(&mut app).contains("Clean the recommended"));
+    assert_eq!(
+        demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    key(&mut app, KeyCode::Char('c'));
+    key(&mut app, KeyCode::Char('y'));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(std::time::Instant::now() < end, "the clean never ran");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(demo.nas.cleans.load(std::sync::atomic::Ordering::SeqCst), 0);
+    key(&mut app, KeyCode::Esc);
+    assert!(app.machines.is_none() && !app.machines_changed());
+}
