@@ -562,9 +562,9 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "autocfg"
-version = "1.5.1"
+version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "av-scenechange"
@@ -7151,9 +7151,9 @@ dependencies = [
 
 [[package]]
 name = "tui-dialogs"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e02e3914495480d2c52653c7d404b738382bbd2ac59eb5d06a3a7214fdf1928a"
+checksum = "36ee8d60c74e2ac486bc41ce895dd01b50dc48f872973356345e64cad34302f5"
 dependencies = [
  "ratatui",
  "unicode-width",
