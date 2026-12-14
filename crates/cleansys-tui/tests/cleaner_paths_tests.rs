@@ -113,14 +113,19 @@ fn every_home_cleaner_finds_its_files_on_this_os() {
         "SYSTEMROOT",
         "SystemRoot",
         "WINDIR",
-        "TMPDIR",
-        "TEMP",
-        "TMP",
+        // Lets `cargo llvm-cov` collect this subprocess's coverage.
+        "LLVM_PROFILE_FILE",
     ] {
         if let Some(v) = std::env::var_os(keep) {
             cmd.env(keep, v);
         }
     }
+    // Never the real temp folder (a scan only reads it, but the habit protects every test).
+    let fake_tmp = tmp.path().join("fake-tmp");
+    std::fs::create_dir_all(&fake_tmp).unwrap();
+    cmd.env("TMPDIR", &fake_tmp)
+        .env("TMP", &fake_tmp)
+        .env("TEMP", &fake_tmp);
     cmd.envs(&env).arg("scan").arg("--json");
     for id in &planted {
         cmd.arg("--id").arg(id);

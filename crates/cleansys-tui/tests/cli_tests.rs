@@ -17,16 +17,23 @@ fn cli(root: &Path) -> Command {
         "SYSTEMROOT",
         "SystemRoot",
         "WINDIR",
-        "TEMP",
-        "TMP",
-        "TMPDIR",
+        // Where `cargo llvm-cov` collects the profile of this subprocess: without it the
+        // CLI code these tests run is invisible to the coverage gate.
+        "LLVM_PROFILE_FILE",
     ] {
         if let Some(v) = std::env::var_os(keep) {
             cmd.env(keep, v);
         }
     }
     let s = |p: PathBuf| p.to_string_lossy().into_owned();
-    cmd.env("CLEANSYS_HOME", s(home.clone()))
+    // The "Temporary Files" cleaner empties the temp folder: it must be the sandbox's own,
+    // never the real /tmp of whoever runs the tests.
+    let tmp = root.join("tmp");
+    std::fs::create_dir_all(&tmp).expect("create the fake temp folder");
+    cmd.env("TMPDIR", s(tmp.clone()))
+        .env("TMP", s(tmp.clone()))
+        .env("TEMP", s(tmp))
+        .env("CLEANSYS_HOME", s(home.clone()))
         .env("HOME", s(home.clone()))
         .env("USERPROFILE", s(home.clone()))
         .env("XDG_CACHE_HOME", s(home.join(".cache")))

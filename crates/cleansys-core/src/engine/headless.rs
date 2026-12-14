@@ -414,7 +414,10 @@ pub fn run_selection(sel: &Selection, opts: RunOptions, json: bool) -> Result<u6
         eprintln!("Scanning {} cleaner(s)…", jobs.len());
     }
     super::skip::set_skipped(sel.exclude.iter().cloned());
-    let outcomes = execute(&jobs, opts);
+    // `--exclude` is only honoured when the run is told to look at the skip list: without
+    // this a command-line exclusion was set and then never consulted (it deleted what the
+    // user had asked to keep).
+    let outcomes = execute(&jobs, opts.with_skips());
     super::skip::clear_skipped();
     if json {
         println!("{}", serde_json::to_string_pretty(&outcomes)?);
@@ -442,7 +445,7 @@ pub fn run_auto(extra: &Selection, yes: bool, dry_run: bool, json: bool) -> Resu
     }
     super::skip::set_skipped(sel.exclude.iter().cloned());
     let _guard = ClearSkip;
-    let preview = execute(&jobs, RunOptions::preview());
+    let preview = execute(&jobs, RunOptions::preview().with_skips());
     let reclaimable: u64 = preview.iter().map(|o| o.bytes).sum();
 
     if json && dry_run {
@@ -469,7 +472,7 @@ pub fn run_auto(extra: &Selection, yes: bool, dry_run: bool, json: bool) -> Resu
         .filter(|j| preview.iter().any(|o| o.id == j.id && o.bytes > 0))
         .cloned()
         .collect();
-    let outcomes = execute(&to_run, RunOptions::execute());
+    let outcomes = execute(&to_run, RunOptions::execute().with_skips());
     let mut last = totals(&outcomes);
     last.save_for(super::schedule::DEFAULT_ID).ok();
     if json {
