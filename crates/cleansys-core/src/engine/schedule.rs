@@ -253,10 +253,10 @@ fn read_list(dir: &Path) -> Vec<Schedule> {
 
 /// Write the list to `dir` and drop the legacy file.
 fn write_list(dir: &Path, all: &[Schedule]) -> Result<()> {
-    std::fs::create_dir_all(dir)?;
-    std::fs::write(
-        dir.join("schedules.json"),
-        serde_json::to_string_pretty(all)?,
+    // All or nothing: this file is the list of schedules, and a truncated one reads as none.
+    crate::utils::write_atomic(
+        &dir.join("schedules.json"),
+        serde_json::to_string_pretty(all)?.as_bytes(),
     )?;
     std::fs::remove_file(dir.join("schedule.json")).ok();
     Ok(())
@@ -372,10 +372,7 @@ impl LastRun {
 
     pub fn save_for(&self, id: &str) -> Result<()> {
         let path = Self::path_for(id)?;
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        crate::utils::write_atomic(&path, serde_json::to_string_pretty(self)?.as_bytes())?;
         Ok(())
     }
 

@@ -262,6 +262,10 @@ fn save_to(path: &Path, settings: &Settings) -> Result<()> {
         .context("failed to create temporary settings file")?;
     tmp.write_all(content.as_bytes())
         .context("failed to write settings to temporary file")?;
+    // On disk before it replaces the old file: a power cut must not leave an empty one.
+    tmp.as_file()
+        .sync_all()
+        .context("failed to flush the settings file")?;
     tmp.persist(path)
         .map_err(|e| anyhow::anyhow!("failed to persist settings file: {e}"))?;
 

@@ -27,13 +27,18 @@ pub const TRASH_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "mac
 
 /// A reason to think twice before deleting `path` (shown in the confirmation), if any.
 pub fn warning_for(path: &Path) -> Option<&'static str> {
+    warning_for_in(path, crate::cleaners::platform::home_dir().as_deref())
+}
+
+/// [`warning_for`] for a given home folder.
+fn warning_for_in(path: &Path, home: Option<&Path>) -> Option<&'static str> {
     let s = path.to_string_lossy();
     if s.contains("/steamapps") || s.contains("/Steam/") || s.ends_with("/Steam") {
         return Some(
             "Steam game data: uninstall games from Steam instead, or it will think they are installed.",
         );
     }
-    if let Some(home) = crate::cleaners::platform::home_dir()
+    if let Some(home) = home
         && (path.starts_with(home.join(".config")) || path.starts_with(home.join(".local/share")))
     {
         return Some("Application data: the app may lose its settings or saved data.");
@@ -70,10 +75,19 @@ pub fn delete_entry(
 
 #[cfg(target_os = "linux")]
 fn trash_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
+    trash_dir_in(
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+        crate::cleaners::platform::home_dir(),
+    )
+}
+
+/// The freedesktop trash: `$XDG_DATA_HOME/Trash` when that is an absolute path (the spec
+/// ignores a relative one), else `~/.local/share/Trash`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn trash_dir_in(xdg_data_home: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    xdg_data_home
         .filter(|p| p.is_absolute())
-        .or_else(|| crate::cleaners::platform::home_dir().map(|h| h.join(".local/share")))
+        .or_else(|| home.map(|h| h.join(".local/share")))
         .map(|d| d.join("Trash"))
 }
 
@@ -126,7 +140,7 @@ fn move_into(path: &Path, base: &Path, write_info: bool) -> Result<PathBuf, Stri
         let body = format!(
             "[Trash Info]\nPath={}\nDeletionDate={}\n",
             percent_encode(&path.to_string_lossy()),
-            now_stamp()
+            stamp(unix_now())
         );
         fs::write(&info_path, body).map_err(|e| e.to_string())?;
     }
@@ -163,11 +177,15 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-/// `YYYY-MM-DDTHH:MM:SS` (UTC) of now.
-fn now_stamp() -> String {
-    let secs = std::time::SystemTime::now()
+/// Seconds since the Unix epoch.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` (UTC) of `secs` seconds after the Unix epoch.
+fn stamp(secs: u64) -> String {
     let (days, rem) = (secs / 86_400, secs % 86_400);
     // Civil-from-days (Howard Hinnant).
     let z = days as i64 + 719_468;
@@ -240,15 +258,146 @@ mod tests {
     }
 
     #[test]
-    fn stamp_is_well_formed() {
-        let s = now_stamp();
-        assert_eq!(s.len(), 19);
-        assert_eq!(&s[10..11], "T");
+    fn stamp_is_the_right_utc_date_at_known_moments() {
+        // Checked against `date -u -d @N`, including leap days and the century rules.
+        for (secs, want) in [
+            (0, "1970-01-01T00:00:00"),
+            (86_399, "1970-01-01T23:59:59"),
+            (86_400, "1970-01-02T00:00:00"),
+            (951_782_400, "2000-02-29T00:00:00"), // 2000 is a leap year (divisible by 400)
+            (4_107_542_400, "2100-03-01T00:00:00"), // 2100 is not
+            (1_078_099_199, "2004-02-29T23:59:59"),
+            (1_709_164_800, "2024-02-29T00:00:00"),
+            (1_735_689_599, "2024-12-31T23:59:59"),
+            (1_735_689_600, "2025-01-01T00:00:00"),
+            (1_700_000_000, "2023-11-14T22:13:20"),
+            (4_102_444_800, "2100-01-01T00:00:00"),
+        ] {
+            assert_eq!(stamp(secs), want, "{secs}");
+        }
+        assert_eq!(stamp(unix_now()).len(), 19);
+        assert!(unix_now() > 1_700_000_000, "the clock is read");
+    }
+
+    #[test]
+    fn percent_encoding_keeps_safe_characters_and_escapes_the_rest() {
+        assert_eq!(
+            percent_encode("/home/a b/ü&x=y#.~_-"),
+            "/home/a%20b/%C3%BC%26x%3Dy%23.~_-"
+        );
+        assert_eq!(percent_encode(""), "");
+    }
+
+    #[test]
+    fn the_trash_follows_the_freedesktop_rules() {
+        let home = Some(PathBuf::from("/home/ann"));
+        assert_eq!(
+            trash_dir_in(Some("/data".into()), home.clone()),
+            Some(PathBuf::from("/data/Trash"))
+        );
+        assert_eq!(
+            trash_dir_in(Some("relative/data".into()), home.clone()),
+            Some(PathBuf::from("/home/ann/.local/share/Trash")),
+            "a relative XDG_DATA_HOME is ignored, as the spec says"
+        );
+        assert_eq!(
+            trash_dir_in(None, home),
+            Some(PathBuf::from("/home/ann/.local/share/Trash"))
+        );
+        assert_eq!(trash_dir_in(None, None), None);
+        #[cfg(target_os = "linux")]
+        assert!(trash_dir().is_some_and(|d| d.ends_with("Trash")));
+    }
+
+    #[test]
+    fn a_full_trash_is_reported_not_overwritten_and_other_drives_are_told_apart() {
+        let d = tempfile::tempdir().unwrap();
+        let trash = d.path().join("Trash");
+        let f = d.path().join("x");
+        fs::write(&f, "x").unwrap();
+        // 1 + 10 000 names taken: the 10 001st is refused.
+        fs::create_dir_all(trash.join("files")).unwrap();
+        fs::write(trash.join("files/x"), "").unwrap();
+        for n in 1..=10_000 {
+            fs::write(trash.join("files").join(format!("x.{n}")), "").unwrap();
+        }
+        let e = move_into(&f, &trash, false).unwrap_err();
+        assert!(e.contains("full"), "{e}");
+        assert!(f.exists(), "refused, so left where it was");
+        // 9 999 taken is still fine: the last free name is used.
+        fs::remove_file(trash.join("files/x.10000")).unwrap();
+        assert!(move_into(&f, &trash, false).unwrap().ends_with("x.10000"));
+
+        assert!(is_cross_device(&io::Error::from_raw_os_error(18)));
+        assert!(is_cross_device(&io::Error::from(
+            io::ErrorKind::CrossesDevices
+        )));
+        assert!(!is_cross_device(&io::Error::from_raw_os_error(13)));
+        assert!(!is_cross_device(&io::Error::from(io::ErrorKind::NotFound)));
+    }
+
+    #[test]
+    fn without_info_files_nothing_but_the_entry_is_written() {
+        let d = tempfile::tempdir().unwrap();
+        let trash = d.path().join("Trash");
+        let f = d.path().join("m");
+        fs::write(&f, "x").unwrap();
+        move_into(&f, &trash, false).unwrap();
+        assert!(trash.join("files/m").exists());
+        assert!(!trash.join("info").exists(), "macOS keeps no info folder");
+    }
+
+    #[test]
+    fn an_info_file_that_already_exists_is_not_reused() {
+        // A stale .trashinfo without its file: the name is still taken.
+        let d = tempfile::tempdir().unwrap();
+        let trash = d.path().join("Trash");
+        fs::create_dir_all(trash.join("info")).unwrap();
+        fs::write(trash.join("info/m.trashinfo"), "stale").unwrap();
+        let f = d.path().join("m");
+        fs::write(&f, "x").unwrap();
+        let dest = move_into(&f, &trash, true).unwrap();
+        assert!(dest.ends_with("m.1"));
+        assert_eq!(
+            fs::read_to_string(trash.join("info/m.trashinfo")).unwrap(),
+            "stale"
+        );
+    }
+
+    #[test]
+    fn a_failed_move_removes_the_info_file_it_wrote() {
+        let d = tempfile::tempdir().unwrap();
+        let trash = d.path().join("Trash");
+        let gone = d.path().join("never-existed");
+        let e = move_into(&gone, &trash, true).unwrap_err();
+        assert!(!e.is_empty());
+        let left: Vec<_> = fs::read_dir(trash.join("info")).unwrap().collect();
+        assert!(left.is_empty(), "no orphan .trashinfo: {left:?}");
+        // A path with no file name is refused before anything is written.
+        assert!(move_into(Path::new("/"), &trash, true).is_err());
+    }
+
+    #[test]
+    fn the_real_home_is_used_by_the_public_warning() {
+        assert!(warning_for(Path::new("/x/steamapps/common/g")).is_some());
+        if let Some(home) = crate::cleaners::platform::home_dir() {
+            assert!(warning_for(&home.join(".config/some-app")).is_some());
+            assert!(warning_for(&home.join("Projects/p/target")).is_none());
+        }
     }
 
     #[test]
     fn warns_for_steam_and_app_data() {
-        assert!(warning_for(Path::new("/x/steamapps/common/g")).is_some());
-        assert!(warning_for(Path::new("/x/plain")).is_none());
+        let home = Some(Path::new("/home/ann"));
+        assert!(warning_for_in(Path::new("/x/steamapps/common/g"), home).is_some());
+        assert!(warning_for_in(Path::new("/games/Steam/x"), home).is_some());
+        assert!(warning_for_in(Path::new("/games/Steam"), home).is_some());
+        assert!(warning_for_in(Path::new("/x/plain"), home).is_none());
+        assert!(warning_for_in(Path::new("/home/ann/.config/app"), home).is_some());
+        assert!(warning_for_in(Path::new("/home/ann/.local/share/app/x"), home).is_some());
+        assert!(warning_for_in(Path::new("/home/ann/.config"), home).is_some());
+        assert!(warning_for_in(Path::new("/home/ann/.cache/pip"), home).is_none());
+        assert!(warning_for_in(Path::new("/home/bob/.config/app"), home).is_none());
+        assert!(warning_for_in(Path::new("/home/ann/.config/app"), None).is_none());
     }
 }

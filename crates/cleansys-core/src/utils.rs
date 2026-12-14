@@ -3,6 +3,29 @@ use colored::Colorize;
 use std::io::{self, Write};
 use std::process::Command;
 
+/// Replace the file at `path` with `bytes`, all or nothing: the bytes go to a temporary file
+/// beside it, are flushed to disk, and only then renamed over the old one (and the folder
+/// flushed on Unix). A crash or a power cut leaves the old file or the new, never a truncated
+/// one, and a reader never sees a half-written file. Missing folders are created.
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    if let Some(d) = dir {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(dir.unwrap_or_else(|| std::path::Path::new(".")))?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    #[cfg(unix)]
+    if let Some(d) = dir {
+        // Make the rename itself durable. Best effort: some filesystems refuse to sync a folder.
+        let _ = std::fs::File::open(d).and_then(|f| f.sync_all());
+    }
+    Ok(())
+}
+
 /// How long a measuring command (a dry run, `yarn cache dir`, `git ls-files`) may take
 /// before it is given up on. A stuck program (a Docker socket nobody answers) must not
 /// hold a scan up forever.
@@ -724,6 +747,49 @@ mod cache_tests {
         for (n, p) in dirs.iter().enumerate() {
             assert_eq!(get_size_cached(p), ((n + 1) * 10) as u64);
         }
+    }
+}
+
+#[cfg(test)]
+mod atomic_tests {
+    use super::write_atomic;
+
+    #[test]
+    fn write_atomic_replaces_whole_creates_folders_and_leaves_no_temp_files() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a/b/file.json");
+        write_atomic(&p, b"one").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"one");
+        write_atomic(&p, b"two, longer").unwrap();
+        write_atomic(&p, b"3").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"3", "replaced, not overlaid");
+        let names: Vec<_> = std::fs::read_dir(p.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["file.json"], "no temporary file is left behind");
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_old_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("keep.json");
+        write_atomic(&p, b"precious").unwrap();
+        // The target is now a folder: the rename cannot succeed.
+        let blocked = d.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("inner"), b"x").unwrap();
+        assert!(write_atomic(&blocked, b"new").is_err());
+        assert!(
+            blocked.join("inner").exists(),
+            "a failed write changes nothing"
+        );
+        assert_eq!(std::fs::read(&p).unwrap(), b"precious");
+        let left: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "no temporary file after a failure: {left:?}");
     }
 }
 

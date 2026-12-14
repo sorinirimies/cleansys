@@ -305,7 +305,7 @@ pub(crate) fn save_scan_times(times: &std::collections::HashMap<String, u64>) {
     let mut all = load_scan_times();
     merge_scan_times(&mut all, times);
     if let Ok(json) = serde_json::to_string(&all) {
-        let _ = std::fs::write(p, json);
+        let _ = crate::utils::write_atomic(&p, json.as_bytes());
     }
 }
 

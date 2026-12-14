@@ -211,18 +211,13 @@ impl Peers {
         Ok(Self(peers))
     }
 
-    /// Write the peers back, atomically.
+    /// Write the peers back, all or nothing.
     pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
         let mut text = String::from("# name public-identity (cleansys-fleet trust / untrust)\n");
         for (name, public) in &self.0 {
             text.push_str(&format!("{name} {}\n", hex(&public.to_bytes())));
         }
-        let tmp = path.with_extension("saving");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, path)?;
+        cleansys_core::utils::write_atomic(path, text.as_bytes())?;
         Ok(())
     }
 
