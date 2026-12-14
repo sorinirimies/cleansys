@@ -136,4 +136,3 @@ impl PasswordPrompt {
         f.render_widget(&dialog, area);
     }
 }
-
