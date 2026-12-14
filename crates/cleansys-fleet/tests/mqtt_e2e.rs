@@ -257,17 +257,26 @@ async fn machines_with_their_own_identities_talk_through_a_broker_and_strangers_
         "the project stays"
     );
 
+    // A trusted controller is answered within one second here: the control that makes the
+    // short waits below meaningful (a negative with a wait the positive could not meet would
+    // pass for the wrong reason).
+    let quick = ctl.ask("status", &at, &nas.name, "1", &[]);
+    assert!(
+        quick.contains("\"answer\": \"hello\""),
+        "a trusted ask must fit the short wait: {quick}"
+    );
+
     // A stranger has an identity of its own and trusts the nas, but the nas never heard of it.
     let stranger = Machine::new(root.path(), "stranger");
     stranger.identity();
     stranger.trust(&nas_line);
-    let heard = stranger.ask("status", &at, &nas.name, "3", &[]);
+    let heard = stranger.ask("status", &at, &nas.name, "1", &[]);
     assert!(heard.contains("\"answer\": \"unreachable\""), "{heard}");
     // Even one that calls itself `ctl`: the name is only as good as the identity behind it.
     let imposter = Machine::named(root.path(), &ctl.name, "imposter");
     imposter.identity();
     imposter.trust(&nas_line);
-    let heard = imposter.ask("clean", &at, &nas.name, "3", &["--recommended"]);
+    let heard = imposter.ask("clean", &at, &nas.name, "1", &["--recommended"]);
     assert!(heard.contains("\"answer\": \"unreachable\""), "{heard}");
     assert!(nas.home.join("Projects/p/Cargo.toml").exists());
 
@@ -301,6 +310,37 @@ async fn machines_with_their_own_identities_talk_through_a_broker_and_strangers_
     );
     let (ok, _) = ctl.run("setup", &["--machines", &nas.name]);
     assert!(ok);
+
+    // What a person reads (no --json): one line per machine, with what it allows.
+    let (ok, text) = ctl.run("status", &["--wait", "10"]);
+    assert!(
+        ok && text.contains(&nas.name) && text.contains("free of"),
+        "{text}"
+    );
+    assert!(
+        text.contains("you may clean") || text.contains("clean"),
+        "{text}"
+    );
+    let (ok, text) = ctl.run("scan", &["--wait", "20", "--recommended"]);
+    assert!(
+        ok && text.contains(&nas.name) && text.contains("can be freed") && text.contains("total"),
+        "{text}"
+    );
+    // A machine that does not allow cleaning says so, with the fix.
+    let (_, text) = ctl.run(
+        "clean",
+        &["--wait", "20", "--machines", &laptop.name, "--recommended"],
+    );
+    assert!(
+        text.contains("not allowed") && text.contains("--controller"),
+        "{text}"
+    );
+    // Asking for no cleaners at all is refused up front.
+    let (ok, text) = ctl.run("scan", &["--wait", "5"]);
+    assert!(
+        !ok || text.contains("nothing") || text.contains("Nothing") || text.contains("refused"),
+        "{text}"
+    );
 
     // `watch` prints a line when a machine goes up or down.
     let mut watcher = {
@@ -356,7 +396,8 @@ async fn machines_with_their_own_identities_talk_through_a_broker_and_strangers_
     assert!(ok, "{out}");
     drop(nas_agent);
     let _again = nas.agent(&at, &[]);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let heard = ctl.ask("status", &at, &nas.name, "3", &[]);
+    // Give the restarted agent time to connect (the same time a trusted ask needed above).
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let heard = ctl.ask("status", &at, &nas.name, "1", &[]);
     assert!(heard.contains("\"answer\": \"unreachable\""), "{heard}");
 }

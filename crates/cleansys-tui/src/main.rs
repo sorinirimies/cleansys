@@ -6,9 +6,8 @@ use std::io;
 use cleansys_core::utils::elevate_if_needed;
 use cleansys_core::{check_root, print_error, print_header, system_cleaners, user_cleaners};
 use cleansys_tui::app::App;
-use cleansys_tui::events::{Config, Event, Events};
+use cleansys_tui::events::{Config, Events};
 use cleansys_tui::menu::Menu;
-use cleansys_tui::render::ui;
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture},
     execute,
@@ -334,35 +333,7 @@ fn run_tui() -> Result<()> {
         tick_rate: std::time::Duration::from_millis(100),
     });
 
-    // Draw only when something changed: a key, a resize, new results, or an animation
-    // frame. Redrawing an idle screen on every tick only burns CPU.
-    let mut dirty = true;
-    let result = loop {
-        if dirty && let Err(e) = terminal.draw(|f| ui(f, &mut app)) {
-            break Err(e.into());
-        }
-
-        match events.next() {
-            Ok(Event::Input(key)) => match app.handle_key(key) {
-                Ok(true) => break Ok(()),
-                Ok(false) => dirty = true,
-                Err(e) => break Err(e),
-            },
-            Ok(Event::Tick) => {
-                // Progress of a running clean, the background scan and a preview.
-                let moving = app.update_animation() | app.machines_changed();
-                let run = app.poll_run();
-                let scan = app.poll_scan();
-                let preview = app.poll_preview();
-                dirty = moving || run || scan || preview;
-            }
-            Ok(Event::Resize(width, height)) => {
-                app.handle_resize(width, height);
-                dirty = true;
-            }
-            Err(e) => break Err(e),
-        }
-    };
+    let result = cleansys_tui::event_loop::run(&mut terminal, &mut app, || events.next());
 
     cleansys_core::utils::set_quiet(false);
 

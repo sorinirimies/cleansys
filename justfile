@@ -67,6 +67,11 @@ clippy:
 test-all-nu: test test-nu
     @echo "✅ All Rust and Nu tests passed!"
 
+# Fail when line coverage of the workspace is below the threshold in scripts/ci/coverage.nu
+# (needs cargo-llvm-cov; takes a few minutes, so it is not part of check-all; CI runs it)
+coverage-check:
+    nu scripts/ci/coverage.nu
+
 # Line coverage (needs cargo-llvm-cov); writes target/llvm-cov/html
 coverage:
     cargo llvm-cov --workspace --html

@@ -1650,3 +1650,143 @@ fn a_parked_category_pulses_now_and_then_not_every_tick() {
     assert!(redraws >= 1, "the marker pulses");
     assert!(redraws <= 4, "but only every few ticks ({redraws} of 12)");
 }
+
+// ── the schedule editor: every field, both directions, wrapping ───────────────
+
+#[test]
+fn the_schedule_editor_walks_every_field_and_wraps_every_value() {
+    use cleansys_core::engine::schedule::{Backend, Frequency, Scope};
+    let mut app = app_with_two_categories();
+    app.persist = false;
+    app.schedule_draft = cleansys_core::engine::schedule::Schedule::default();
+    app.schedule_draft.frequency = Frequency::Weekly;
+    // Fields follow the frequency: weekly has hour, minute and a day; minutes has an interval.
+    let weekly = app.schedule_fields();
+    assert!(weekly.len() >= 5, "{weekly:?}");
+    let n = weekly.len();
+    for _ in 0..n {
+        app.schedule_next_field();
+    }
+    assert_eq!(app.schedule_field, 0, "next wraps around");
+    app.schedule_prev_field();
+    assert_eq!(app.schedule_field, n - 1, "previous wraps the other way");
+    app.schedule_field = 0;
+
+    // Frequency cycles through all five and wraps in both directions.
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        app.schedule_adjust(1);
+        if !seen.contains(&app.schedule_draft.frequency) {
+            seen.push(app.schedule_draft.frequency);
+        }
+    }
+    assert_eq!(seen.len(), 5);
+    app.schedule_draft.frequency = Frequency::Minutes;
+    app.schedule_adjust(-1);
+    assert_eq!(
+        app.schedule_draft.frequency,
+        Frequency::Monthly,
+        "minutes - 1 wraps to monthly"
+    );
+    app.schedule_adjust(1);
+    assert_eq!(app.schedule_draft.frequency, Frequency::Minutes);
+
+    // Interval (1..=59), hour (0..=23), minute (steps of five, 0..=59), day, scope, backend.
+    let go = |app: &mut App, f: Frequency, field: usize| {
+        app.schedule_draft.frequency = f;
+        app.schedule_field = field;
+    };
+    let field_of = |app: &App, want: cleansys_tui::app::ScheduleField| {
+        app.schedule_fields()
+            .iter()
+            .position(|f| *f == want)
+            .unwrap()
+    };
+    use cleansys_tui::app::ScheduleField as F;
+    go(&mut app, Frequency::Minutes, 0);
+    app.schedule_field = field_of(&app, F::Interval);
+    app.schedule_draft.interval_minutes = 59;
+    app.schedule_adjust(1);
+    assert_eq!(app.schedule_draft.interval_minutes, 1, "59 + 1 wraps to 1");
+    app.schedule_adjust(-1);
+    assert_eq!(app.schedule_draft.interval_minutes, 59);
+
+    go(&mut app, Frequency::Daily, 0);
+    app.schedule_field = field_of(&app, F::Hour);
+    app.schedule_draft.hour = 23;
+    app.schedule_adjust(1);
+    assert_eq!(app.schedule_draft.hour, 0);
+    app.schedule_adjust(-1);
+    assert_eq!(app.schedule_draft.hour, 23);
+    app.schedule_field = field_of(&app, F::Minute);
+    app.schedule_draft.minute = 55;
+    app.schedule_adjust(1);
+    assert_eq!(app.schedule_draft.minute, 0, "55 + 5 wraps to 0");
+    app.schedule_draft.minute = 3; // set from the CLI: not a multiple of five
+    app.schedule_adjust(1);
+    assert_eq!(
+        app.schedule_draft.minute % 5,
+        0,
+        "the UI snaps to its steps"
+    );
+    app.schedule_adjust(0);
+
+    go(&mut app, Frequency::Weekly, 0);
+    app.schedule_field = field_of(&app, F::Day);
+    app.schedule_draft.weekday = 6;
+    app.schedule_adjust(1);
+    assert_eq!(app.schedule_draft.weekday, 0, "Saturday + 1 = Sunday");
+    go(&mut app, Frequency::Monthly, 0);
+    app.schedule_field = field_of(&app, F::Day);
+    app.schedule_draft.day_of_month = 28;
+    app.schedule_adjust(1);
+    assert_eq!(
+        app.schedule_draft.day_of_month, 1,
+        "the 28th + 1 wraps (no 29-31: every month has them)"
+    );
+    app.schedule_adjust(-1);
+    assert_eq!(app.schedule_draft.day_of_month, 28);
+
+    app.schedule_field = field_of(&app, F::Scope);
+    app.schedule_draft.scope = Scope::Selected;
+    app.schedule_adjust(1);
+    assert_eq!(app.schedule_draft.scope, Scope::Recommended);
+    app.schedule_adjust(-1);
+    assert_eq!(app.schedule_draft.scope, Scope::Selected);
+    if cfg!(all(unix, not(target_os = "macos"))) {
+        app.schedule_field = field_of(&app, F::Backend);
+        app.schedule_draft.backend = Backend::Auto;
+        app.schedule_adjust(1);
+        assert_eq!(app.schedule_draft.backend, Backend::Systemd);
+        app.schedule_adjust(-2);
+        assert_eq!(app.schedule_draft.backend, Backend::Cron, "auto - 1 wraps");
+    }
+
+    // Changing the frequency can remove rows: the highlight stays on a row that exists.
+    go(&mut app, Frequency::Weekly, 0);
+    app.schedule_field = app.schedule_fields().len() - 1;
+    app.schedule_draft.frequency = Frequency::Minutes;
+    app.schedule_field = 0;
+    app.schedule_adjust(1);
+    assert!(app.schedule_field < app.schedule_fields().len());
+}
+
+#[test]
+fn applying_a_selected_scope_with_nothing_ticked_explains_instead_of_touching_the_system() {
+    use cleansys_core::engine::schedule::Scope;
+    let mut app = app_with_two_categories();
+    app.persist = false;
+    for c in &mut app.categories {
+        for i in &mut c.items {
+            i.selected = false;
+        }
+    }
+    app.schedule_draft = cleansys_core::engine::schedule::Schedule::default();
+    app.schedule_draft.scope = Scope::Selected;
+    app.schedule_apply();
+    assert!(
+        app.schedule_message.contains("needs ticked cleaners"),
+        "{}",
+        app.schedule_message
+    );
+}

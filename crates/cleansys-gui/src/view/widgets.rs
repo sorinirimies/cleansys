@@ -322,3 +322,82 @@ pub(super) fn choice<T: Clone + PartialEq + Eq>(value: T, label: impl Into<Strin
         label: label.into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::button;
+
+    fn colors() -> ThemeColors {
+        crate::state::CleanSysGui::new().colors()
+    }
+
+    const STATUSES: [button::Status; 4] = [
+        button::Status::Active,
+        button::Status::Hovered,
+        button::Status::Pressed,
+        button::Status::Disabled,
+    ];
+
+    #[test]
+    fn mix_blends_each_channel_linearly_between_the_ends() {
+        let (a, b) = (
+            Color::from_rgb(0.0, 0.2, 1.0),
+            Color::from_rgb(1.0, 0.6, 0.0),
+        );
+        assert_eq!(mix(a, b, 0.0), a);
+        assert_eq!(mix(a, b, 1.0), b);
+        let m = mix(a, b, 0.5);
+        assert!((m.r - 0.5).abs() < 1e-6 && (m.g - 0.4).abs() < 1e-6 && (m.b - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn button_styles_differ_by_state_and_a_disabled_button_is_dimmer_than_an_active_one() {
+        let c = colors();
+        let theme = iced::Theme::Dark;
+        let check = |s: Vec<button::Style>| {
+            assert!(s.iter().all(|x| x.background.is_some()));
+            assert_ne!(s[0].background, s[1].background, "hover is visible");
+            assert_ne!(s[1].background, s[2].background, "pressed is visible");
+            assert_ne!(s[0].text_color, s[3].text_color, "disabled text is muted");
+            assert!(s.iter().all(|x| x.border.width > 0.0));
+        };
+        let (action, clean) = (action_button_style(c), clean_button_style(c));
+        check(STATUSES.iter().map(|st| action(&theme, *st)).collect());
+        check(STATUSES.iter().map(|st| clean(&theme, *st)).collect());
+        // The clean button's text stays readable on a light *and* a dark accent.
+        let mut light = c;
+        light.accent = Color::from_rgb(0.95, 0.95, 0.6);
+        let dark_text = clean_button_style(light)(&theme, button::Status::Active).text_color;
+        assert!(
+            dark_text.r < 0.5,
+            "dark text on a light accent: {dark_text:?}"
+        );
+        let mut dark = c;
+        dark.accent = Color::from_rgb(0.05, 0.1, 0.3);
+        assert_eq!(
+            clean_button_style(dark)(&theme, button::Status::Active).text_color,
+            Color::WHITE
+        );
+    }
+
+    #[test]
+    fn surfaces_and_widgets_build_for_every_size_and_progress() {
+        let c = colors();
+        let s = surface_style(c)(&iced::Theme::Dark);
+        assert_eq!(s.border.width, 1.0);
+        let _ = (brand(24.0), icon('x', c.accent), badge("USER", c.accent));
+        let _ = modal_backdrop(text("card").into(), c);
+        for tick in [0, 1, 19, 20, u32::MAX] {
+            let _ = (
+                ring(&c, tick, 16.0),
+                progress_label(&c, tick, "Scanning".into()),
+            );
+            for frac in [-1.0, 0.0, 0.001, 0.5, 1.0, 7.0] {
+                let _ = animated_bar(&c, frac, tick);
+            }
+        }
+        let ch = choice(3u8, "three");
+        assert_eq!((ch.value, ch.to_string().as_str()), (3, "three"));
+    }
+}

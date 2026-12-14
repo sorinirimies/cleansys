@@ -1195,6 +1195,7 @@ dependencies = [
  "cleansys-fleet",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "topcoat",
  "winresource",

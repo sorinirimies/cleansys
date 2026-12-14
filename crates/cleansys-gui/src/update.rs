@@ -1457,6 +1457,115 @@ mod tests {
     }
 
     #[test]
+    fn simple_toggles_and_text_fields_change_exactly_their_own_state() {
+        let mut state = CleanSysGui::new();
+        let _ = update(&mut state, Message::SearchChanged("gradle".into()));
+        assert_eq!(state.search, "gradle");
+        let _ = update(&mut state, Message::ClearSearch);
+        assert!(state.search.is_empty());
+        let (hide, apps, confirm, log) = (
+            state.hide_empty,
+            state.detect_apps,
+            state.confirm_before_run,
+            state.show_log,
+        );
+        let _ = update(&mut state, Message::ToggleHideEmpty);
+        let _ = update(&mut state, Message::ToggleDetectApps);
+        let _ = update(&mut state, Message::ToggleConfirm);
+        let _ = update(&mut state, Message::ToggleLog);
+        assert_eq!(
+            (
+                state.hide_empty,
+                state.detect_apps,
+                state.confirm_before_run,
+                state.show_log
+            ),
+            (!hide, !apps, !confirm, !log)
+        );
+        for m in [
+            Message::ToggleHideEmpty,
+            Message::ToggleDetectApps,
+            Message::ToggleConfirm,
+            Message::ToggleLog,
+        ] {
+            let _ = update(&mut state, m);
+        }
+        assert_eq!(
+            (
+                state.hide_empty,
+                state.detect_apps,
+                state.confirm_before_run,
+                state.show_log
+            ),
+            (hide, apps, confirm, log),
+            "twice is back"
+        );
+        let _ = update(&mut state, Message::NewRootChanged("/a".into()));
+        let _ = update(&mut state, Message::NewDeepRootChanged("/b".into()));
+        let _ = update(&mut state, Message::NewExcludeChanged("*/keep".into()));
+        assert_eq!(
+            (
+                state.new_root.as_str(),
+                state.new_deep_root.as_str(),
+                state.new_exclude.as_str()
+            ),
+            ("/a", "/b", "*/keep")
+        );
+        let _ = update(&mut state, Message::ScanStopped);
+    }
+
+    #[test]
+    fn folders_and_exclusions_are_added_removed_and_bad_input_is_explained() {
+        let d = tempfile::tempdir().unwrap();
+        let here = d.path().display().to_string();
+        let find = |v: &[String]| v.iter().position(|r| *r == here);
+        let mut state = CleanSysGui::new();
+        let say = |state: &CleanSysGui| state.settings_message.clone();
+
+        // A folder that exists is added and the field cleared. (Adding the first one also
+        // writes out the default folders that were implied.)
+        let _ = update(&mut state, Message::NewRootChanged(here.clone()));
+        let _ = update(&mut state, Message::AddRoot);
+        assert_eq!(say(&state), "Folder added.");
+        assert!(state.new_root.is_empty());
+        let at = find(&state.engine_cfg.scan_roots).expect("the folder was added");
+        // A missing one says why and adds nothing.
+        let count = state.engine_cfg.scan_roots.len();
+        let _ = update(
+            &mut state,
+            Message::NewRootChanged("/no/such/folder/anywhere".into()),
+        );
+        let _ = update(&mut state, Message::AddRoot);
+        assert_ne!(say(&state), "Folder added.");
+        assert_eq!(state.engine_cfg.scan_roots.len(), count);
+        let _ = update(&mut state, Message::RemoveRoot(at));
+        assert_eq!(say(&state), "Folder removed.");
+        assert!(find(&state.engine_cfg.scan_roots).is_none());
+        let _ = update(&mut state, Message::RemoveRoot(9999));
+        assert_ne!(say(&state), "Folder removed.");
+
+        let _ = update(&mut state, Message::NewDeepRootChanged(here.clone()));
+        let _ = update(&mut state, Message::AddDeepRoot);
+        assert_eq!(say(&state), "Deep clean folder added.");
+        let deep = find(&state.engine_cfg.deep_roots).expect("the deep folder was added");
+        let _ = update(&mut state, Message::RemoveDeepRoot(deep));
+        assert_eq!(say(&state), "Deep clean folder removed.");
+        assert!(find(&state.engine_cfg.deep_roots).is_none());
+        let _ = update(&mut state, Message::RemoveDeepRoot(9999));
+        assert_ne!(say(&state), "Deep clean folder removed.");
+
+        let ex = state.engine_cfg.exclude.len();
+        let _ = update(&mut state, Message::NewExcludeChanged("*/keep".into()));
+        let _ = update(&mut state, Message::AddExclude);
+        assert_eq!(say(&state), "Pattern added.");
+        assert_eq!(state.engine_cfg.exclude.len(), ex + 1);
+        let _ = update(&mut state, Message::RemoveExclude(ex));
+        assert_eq!(say(&state), "Pattern removed.");
+        let _ = update(&mut state, Message::RemoveExclude(9999));
+        assert_ne!(say(&state), "Pattern removed.");
+    }
+
+    #[test]
     fn overview_opens_and_closes() {
         let mut state = CleanSysGui::new();
         let _ = update(&mut state, Message::OpenOverview);

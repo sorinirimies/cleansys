@@ -11,3 +11,7 @@
 *.dSYM/
 *.log
 .codegraph/
+
+# cargo llvm-cov profile data
+*.profraw
+*.profdata

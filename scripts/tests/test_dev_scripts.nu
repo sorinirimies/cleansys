@@ -8,6 +8,7 @@ use ../remotes.nu [REMOTES targets git_args]
 use ../tools.nu [TOOLS TARGETS missing install_args]
 use ../gitea_run.nu [dispatch_url]
 use ../ci/fuzz_all.nu [fuzz_args toolchains FALLBACK_DAYS]
+use ../ci/coverage.nu [coverage_args run_with_target THRESHOLD]
 
 def "test remotes: both hosts, github first" [] {
     assert equal ($REMOTES | columns) ["origin" "gitea-starscream" "gitea-microlab"]
@@ -59,6 +60,40 @@ def "test fuzz_all: latest nightly first then dated fallbacks" [] {
 
 def "test tools: targets are rustup target triples" [] {
     for t in $TARGETS { assert ($t =~ '^[a-z0-9_]+(-[a-z0-9_]+){1,3}$') $"($t) is a target triple" }
+}
+
+def "test coverage: all features and the threshold are enforced" [] {
+    assert equal (coverage_args) [llvm-cov --workspace --all-features --fail-under-lines $THRESHOLD]
+    assert ($THRESHOLD >= 90) "the threshold only goes up"
+}
+
+def "test coverage: fresh target is cleaned and exit status is kept" [] {
+    let root = (mktemp -d)
+    let seen = ($root | path join "seen")
+    let status = (run_with_target $root {
+        $env.CARGO_TARGET_DIR | save --force $seen
+        assert ($env.CARGO_TARGET_DIR | path exists)
+        73
+    })
+    let target = (open --raw $seen)
+    assert equal $status 73
+    assert (not ($target | path exists))
+    rm -rf $root
+}
+
+def "test coverage: a failing operation cleans the target and propagates" [] {
+    let root = (mktemp -d)
+    let seen = ($root | path join "seen")
+    let failed = (try {
+        run_with_target $root {
+            $env.CARGO_TARGET_DIR | save --force $seen
+            error make {msg: "boom"}
+        }
+        false
+    } catch { true })
+    assert $failed
+    assert (not ((open --raw $seen) | path exists))
+    rm -rf $root
 }
 
 def main [] { run-tests }

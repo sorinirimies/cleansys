@@ -22,6 +22,7 @@ pub mod charts;
 pub mod components;
 
 /// Event handling for terminal input and resize events.
+pub mod event_loop;
 pub mod events;
 
 /// Text-based interactive menu (non-TUI fallback interface).

@@ -283,4 +283,71 @@ mod tests {
         assert!(v.message.as_deref().unwrap().starts_with("Not deleted"));
         assert!(d.path().join("keep").exists());
     }
+
+    /// What `render` puts on a 100x30 screen, as text.
+    fn screen(v: &UsageView) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        t.draw(|f| render(f, v, f.area())).unwrap();
+        let b = t.backend().buffer();
+        (0..30)
+            .map(|y| {
+                (0..100)
+                    .map(|x| b[(x, y)].symbol().to_string())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_state_of_the_browser_draws_what_it_says() {
+        let d = tempfile::tempdir().unwrap();
+        // Measuring: nothing to list yet.
+        let mut v = UsageView::open(d.path().to_path_buf());
+        let first = screen(&v);
+        assert!(
+            first.contains("measuring…") || first.contains("Measuring"),
+            "{first}"
+        );
+        settle(&mut v);
+        // An empty folder says so.
+        assert!(screen(&v).contains("Empty"), "{}", screen(&v));
+
+        // Files, folders and the share of the biggest.
+        std::fs::create_dir_all(d.path().join("sub")).unwrap();
+        std::fs::write(d.path().join("sub/f"), vec![0u8; 400_000]).unwrap();
+        std::fs::write(d.path().join("loose.bin"), vec![0u8; 50_000]).unwrap();
+        let mut v = UsageView::open(d.path().to_path_buf());
+        settle(&mut v);
+        let list = screen(&v);
+        assert!(list.contains("sub") && list.contains("loose.bin"), "{list}");
+
+        // Asking to delete: the dialog names the size and how to get it back.
+        v.request_delete();
+        let ask = screen(&v);
+        assert!(ask.contains("trash") || ask.contains("Delete"), "{ask}");
+        assert!(ask.contains("any other key cancels"), "{ask}");
+        v.toggle_permanent();
+        if TRASH_SUPPORTED {
+            let perm = screen(&v);
+            assert!(
+                perm.contains("Delete permanently?") && perm.contains("cannot be undone"),
+                "{perm}"
+            );
+        }
+        v.cancel_delete();
+
+        // After a delete the message is on screen (permanent, so the test never uses the real trash).
+        v.request_delete();
+        v.toggle_permanent();
+        if TRASH_SUPPORTED {
+            confirm_key(
+                &mut v,
+                crossterm::event::KeyCode::Char('y'),
+                &EngineConfig::default(),
+            );
+            assert!(screen(&v).contains("Deleted"), "{}", screen(&v));
+        }
+    }
 }
