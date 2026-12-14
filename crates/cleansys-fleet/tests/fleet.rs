@@ -348,3 +348,58 @@ async fn an_agent_keeps_its_memory_of_answered_questions_in_a_file() {
     );
     assert!(again.is_ok(), "a torn last record is repaired");
 }
+
+/// Wait (bounded) until `monitor` says `want`.
+async fn until(monitor: &mut church_actor::Monitor, want: church_actor::PeerState) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while monitor.state() != want {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "never became {want:?}, stuck at {:?}",
+            monitor.state()
+        );
+        let _ = tokio::time::timeout(Duration::from_millis(200), monitor.changed()).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn watching_machines_reports_up_down_and_up_again() {
+    let net = MemoryNetwork::new();
+    let boss = Fleet::new("boss", t(&net, "boss"), ids(&["laptop", "gone"]));
+    let config = church_actor::MonitorConfig {
+        interval: Duration::from_millis(200),
+        timeout: Duration::from_millis(60),
+        down_after: 2,
+    };
+    let mut monitors = boss.watch(config);
+    let (_, mut gone) = monitors.pop().unwrap();
+    let (_, mut laptop) = monitors.pop().unwrap();
+
+    // A machine that was never there goes down; the laptop is not running yet either.
+    until(&mut gone, church_actor::PeerState::Down).await;
+    until(&mut laptop, church_actor::PeerState::Down).await;
+
+    // It starts: up. Probes are sealed like everything else, so this also shows that a
+    // trusted machine answers them.
+    let agent = serve(
+        t(&net, "laptop"),
+        policy("laptop", &[]),
+        Arc::new(Fake::default()),
+    );
+    until(&mut laptop, church_actor::PeerState::Up).await;
+    assert_eq!(
+        gone.state(),
+        church_actor::PeerState::Down,
+        "the others are unaffected"
+    );
+
+    // It stops (switched off): down again, and back up when it returns.
+    drop(agent);
+    until(&mut laptop, church_actor::PeerState::Down).await;
+    let _again = serve(
+        t(&net, "laptop"),
+        policy("laptop", &[]),
+        Arc::new(Fake::default()),
+    );
+    until(&mut laptop, church_actor::PeerState::Up).await;
+}

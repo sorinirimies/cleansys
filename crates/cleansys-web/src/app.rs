@@ -85,6 +85,7 @@ pub fn router(state: Shared, hosts: AllowedHosts) -> Router {
 
 /// Bind and serve until the process is killed.
 pub async fn serve(opts: ServerOptions) -> std::io::Result<()> {
+    cleansys_core::engine::schedule::recover_and_report();
     let state = Shared::load();
     state.start_scan();
 

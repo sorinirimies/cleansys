@@ -25,6 +25,7 @@ pub mod registry;
 pub mod running;
 pub mod safety;
 pub mod schedule;
+pub mod schedule_txn;
 pub mod skip;
 pub mod spec;
 pub mod trash;

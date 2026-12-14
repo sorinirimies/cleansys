@@ -230,6 +230,7 @@ cleansys-fleet trust desk <public identity>           # on the machines that sho
 cleansys-fleet agent --broker mqtt.lan                # every machine; scan only
 cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk
 cleansys-fleet status --broker mqtt.lan --machines laptop,nas,desk
+cleansys-fleet watch  --broker mqtt.lan --machines laptop,nas,desk   # live up/down
 cleansys-fleet scan   --broker mqtt.lan --machines laptop,nas --recommended
 cleansys-fleet clean  --broker mqtt.lan --machines laptop,nas --recommended --name desk
 ```
@@ -256,6 +257,8 @@ WantedBy=default.target
 - One question at a time per machine (the agent is an actor), so two controllers never clean one machine at once; a question resent after a lost frame runs once.
 - An agent remembers the questions it answered in `~/.config/cleansys/fleet-seen.log`: restarted while a controller still resends a clean, it does not run it twice.
 - A switched-off machine is reported as unreachable after `--wait` seconds; the others answer meanwhile. `--json` for scripts.
+
+**Power cuts and schedules.** Adding, changing, pausing or removing a schedule touches the saved list *and* the system's job (systemd, cron, launchd, Task Scheduler). The change is written ahead (`schedule-intent.json`, progress in `schedule-saga.log`) and is all or nothing: if a step fails, the earlier ones are undone; if the machine dies half way, the next start of cleansys finishes the change (or finishes undoing it) and says so. Steps already done are not repeated.
 
 ## More screenshots
 <summary><b>More screenshots</b> — responsive GUI and web layouts, web flow, settings, narrow terminals</summary>

@@ -20,7 +20,9 @@ pub use church_resilience::{
     Cache, CacheConfig, CacheStatistics, CircuitBreaker, CircuitBreakerConfig, CircuitState,
     EvictionStrategy, Policy, Rejected,
 };
-pub use church_saga::Saga;
+pub use church_saga::{
+    DurableSaga, FileSagaLog, LogEvent, MemoryLog, Persist, RecoveryStatus, Saga, SagaLog,
+};
 
 /// A clock shared by the parts that read it.
 pub type SharedClock = Arc<dyn Clock>;

@@ -271,6 +271,55 @@ async fn machines_with_their_own_identities_talk_through_a_broker_and_strangers_
     assert!(heard.contains("\"answer\": \"unreachable\""), "{heard}");
     assert!(nas.home.join("Projects/p/Cargo.toml").exists());
 
+    // `watch` prints a line when a machine goes up or down.
+    let mut watcher = {
+        let mut c = Command::new(BIN);
+        ctl.env(&mut c);
+        c.args([
+            "watch",
+            "--broker",
+            &at,
+            "--name",
+            &ctl.name,
+            "--machines",
+            &laptop.name,
+            "--interval",
+            "1",
+            "--down-after",
+            "2",
+            "--dir",
+        ])
+        .arg(&ctl.dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        Kill(c.spawn().unwrap())
+    };
+    let out = watcher.0.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let wait_for = |word: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut seen = Vec::new();
+        while std::time::Instant::now() < deadline {
+            if let Ok(l) = rx.recv_timeout(Duration::from_millis(500)) {
+                if l.contains(&laptop.name) && l.contains(word) {
+                    return;
+                }
+                seen.push(l);
+            }
+        }
+        panic!("`watch` never said {word}: {seen:?}");
+    };
+    wait_for("up");
+    drop(laptop_agent);
+    wait_for("DOWN");
+    drop(watcher);
+
     // Revoking: the nas stops trusting `ctl` (and restarts its agent to take it in).
     let (ok, out) = nas.run("untrust", &[&ctl.name]);
     assert!(ok, "{out}");

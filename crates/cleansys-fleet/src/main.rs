@@ -15,7 +15,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use church_actor::{MqttTransport, NodeId, Sealed, mqtt_client::TlsOptions};
+use church_actor::{
+    MonitorConfig, MqttTransport, NodeId, PeerState, Sealed, mqtt_client::TlsOptions,
+};
 use clap::{Args, Parser, Subcommand};
 use cleansys_core::{Risk, format_size};
 use cleansys_fleet::agent::{Engine, Policy};
@@ -86,6 +88,8 @@ enum Command {
     },
     /// Who is there: disk, version, what each machine allows.
     Status(Ask_),
+    /// Which machines are up, live: prints a line whenever one goes up or down (Ctrl-C ends).
+    Watch(WatchArgs),
     /// What a selection would free on every machine (deletes nothing).
     Scan(Ask_),
     /// Clean a selection on every machine that allows this controller to.
@@ -221,6 +225,77 @@ fn risk(s: &str) -> Result<Risk> {
         "moderate" => Ok(Risk::Moderate),
         "caution" => bail!("caution cleaners are never run remotely"),
         other => bail!("unknown risk `{other}` (safe or moderate)"),
+    }
+}
+
+/// `watch`: the machines to keep an eye on.
+#[derive(Debug, Args)]
+struct WatchArgs {
+    #[command(flatten)]
+    net: Net,
+    /// Machines to watch, comma separated (their node names).
+    #[arg(
+        long,
+        value_delimiter = ',',
+        required = true,
+        env = "CLEANSYS_FLEET_MACHINES"
+    )]
+    machines: Vec<String>,
+    /// Seconds between probes.
+    #[arg(long, default_value_t = 5)]
+    interval: u64,
+    /// Failed probes in a row before a machine counts as down.
+    #[arg(long, default_value_t = 3)]
+    down_after: u32,
+}
+
+/// What a state is called on screen.
+fn state_word(s: PeerState) -> &'static str {
+    match s {
+        PeerState::Unknown => "…",
+        PeerState::Up => "up",
+        PeerState::Down => "DOWN",
+        _ => "?",
+    }
+}
+
+async fn watch(a: &WatchArgs) -> Result<()> {
+    let name = a
+        .net
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("{}-ctl", host_name()));
+    let peers = Peers::load(&a.net.home()?.peers())?;
+    for m in &a.machines {
+        must_be_trusted(&peers, m, "machine")?;
+    }
+    let machines = a.machines.iter().map(|m| NodeId::new(m)).collect();
+    let fleet = Fleet::new(&name, transport(&a.net, &name)?, machines);
+    let interval = Duration::from_secs(a.interval.max(1));
+    let config = MonitorConfig {
+        interval,
+        timeout: interval.mul_f32(0.4),
+        down_after: a.down_after.max(1),
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    for (m, mut monitor) in fleet.watch(config) {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            while let Some(state) = monitor.changed().await {
+                if tx.send((m.clone(), state)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(tx);
+    println!("Watching {} machine(s); Ctrl-C to stop.", a.machines.len());
+    loop {
+        tokio::select! {
+            Some((m, state)) = rx.recv() => println!("{:<16} {}", m.as_str(), state_word(state)),
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+            else => return Ok(()),
+        }
     }
 }
 
@@ -431,6 +506,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Command::Status(a) => ask(&a, Ask::Hello).await,
+        Command::Watch(a) => watch(&a).await,
         Command::Scan(a) => {
             let s = a.selection();
             ask(&a, Ask::Scan { selection: s }).await

@@ -46,6 +46,7 @@ fn initial_size() -> iced::Size {
 
 fn main() -> iced::Result {
     env_logger::init();
+    cleansys_core::engine::schedule::recover_and_report();
 
     iced::application(boot, update, view)
         .title("CleanSys")

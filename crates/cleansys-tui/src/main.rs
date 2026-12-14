@@ -304,6 +304,8 @@ fn restore_terminal() {
 }
 
 fn run_tui() -> Result<()> {
+    // Before the screen is taken over: a message from this would be lost in it.
+    cleansys_core::engine::schedule::recover_and_report();
     // A panic must not leave the terminal raw with mouse reporting on (every mouse move would
     // print escape codes); restore first, then show the panic.
     let default_hook = std::panic::take_hook();

@@ -8,21 +8,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use church_actor::{
-    ActorHandle, DedupeStore, IncrementalDedupeStore, Node, NodeConfig, NodeHandle, NodeId,
-    RemoteAskError, Transport, spawn,
+    ActorHandle, DedupeStore, IncrementalDedupeStore, Monitor, MonitorConfig, Node, NodeConfig,
+    NodeHandle, NodeId, RemoteAskError, Transport, spawn,
 };
 use church_schedule::Schedule;
 
 use crate::agent::{Agent, Asked, Policy, Runner, permitted};
 use crate::protocol::{AGENT, Answer, Ask, Json, Question};
 
-/// Settings for a fleet node: resends for a minute, frames up to 4 MiB (a report lists
-/// every cleaner of a machine).
+/// How long and how often an unacknowledged message is sent again: from 200 ms, doubling up
+/// to every 5 s, for a minute. Shared with the simulated network tests.
+pub fn resend() -> Schedule<()> {
+    Schedule::exponential(Duration::from_millis(200), 2.0)
+        .capped(Duration::from_secs(5))
+        .within(Duration::from_secs(60))
+}
+
+/// Settings for a fleet node: [`resend`], frames up to 4 MiB (a report lists every cleaner of
+/// a machine).
 pub fn node_config() -> NodeConfig {
     NodeConfig {
-        resend: Schedule::exponential(Duration::from_millis(200), 2.0)
-            .capped(Duration::from_secs(5))
-            .within(Duration::from_secs(60)),
+        resend: resend(),
         max_frame_bytes: 4 << 20,
         ..NodeConfig::default()
     }
@@ -139,6 +145,16 @@ impl<T: Transport> Fleet<T> {
     /// The machines asked.
     pub fn machines(&self) -> &[NodeId] {
         &self.machines
+    }
+
+    /// Watch every machine: each monitor probes its machine (a small message every node
+    /// acknowledges, sealed like everything else) and reports when it goes up or down. A machine
+    /// is down when it **cannot be told to be up**: switched off, or cut off, look the same.
+    pub fn watch(&self, config: MonitorConfig) -> Vec<(NodeId, Monitor)> {
+        self.machines
+            .iter()
+            .map(|m| (m.clone(), self.node.monitor(m, config)))
+            .collect()
     }
 
     /// Ask every machine `ask` and wait up to `wait` for each; answers in machine order.

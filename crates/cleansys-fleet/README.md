@@ -20,6 +20,7 @@ cleansys-fleet agent --broker mqtt.lan --allow-clean --controller desk   # `desk
 cleansys-fleet status --broker mqtt.lan --machines laptop,nas,desk
 cleansys-fleet scan   --broker mqtt.lan --machines laptop,nas --recommended
 cleansys-fleet clean  --broker mqtt.lan --machines laptop,nas --recommended --name desk
+cleansys-fleet watch  --broker mqtt.lan --machines laptop,nas   # live: a line whenever one goes up or down
 cleansys-fleet peers                         # who this machine trusts; `untrust <name>` to revoke
 ```
 
@@ -50,6 +51,8 @@ identity, so the machine drops everything it sends. Trusting a machine is delibe
 - `fleet::Fleet`: a controller node that asks every machine side by side and reports
   each one as answered, denied or unreachable (switched off machines don't block the rest).
 - `protocol`: versioned JSON questions (`hello`, `scan`, `clean`) and answers.
+
+Delivery is also tested on church-sim's simulated network (`tests/sim.rs`): 300 seeds of 33 % loss, repeats and delays deliver every `clean` once; a cut shorter than the resend window is survived and a longer one is reported, never waited for; one seed is one repeatable run.
 
 Tests run agents and controllers over church-actor's in-memory network (with lost and
 repeated frames, two controllers at once, a stranger with another key) and the real

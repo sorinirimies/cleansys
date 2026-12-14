@@ -263,7 +263,7 @@ fn write_list(dir: &Path, all: &[Schedule]) -> Result<()> {
 }
 
 /// Add `s`, or replace the entry with the same id.
-fn upsert_in(all: &mut Vec<Schedule>, s: &Schedule) {
+pub(super) fn upsert_in(all: &mut Vec<Schedule>, s: &Schedule) {
     match all.iter_mut().find(|x| x.id == s.id) {
         Some(slot) => *slot = s.clone(),
         None => all.push(s.clone()),
@@ -753,6 +753,14 @@ pub trait JobStore: Sync {
     fn install(&self, s: &Schedule) -> Result<InstalledJob>;
     /// Remove the OS job `id` and whatever of it is left (a missing one is fine).
     fn uninstall(&self, id: &str) -> Result<()>;
+    /// Where a change's progress is written (flushed), so a crash can be resumed.
+    fn saga_log(&self) -> std::sync::Arc<dyn crate::resilience::SagaLog>;
+    /// Remember the change that is about to start (atomically).
+    fn write_intent(&self, intent: &super::schedule_txn::Intent) -> Result<()>;
+    /// The change that was begun and not finished, if any.
+    fn read_intent(&self) -> Result<Option<super::schedule_txn::Intent>>;
+    /// Forget it: the change is done or fully undone.
+    fn clear_intent(&self) -> Result<()>;
 }
 
 /// The real system: `schedules.json` and systemd / cron / launchd / Task Scheduler.
@@ -771,76 +779,86 @@ impl JobStore for OsJobs {
     fn uninstall(&self, id: &str) -> Result<()> {
         remove_os_job(id)
     }
+    fn saga_log(&self) -> std::sync::Arc<dyn crate::resilience::SagaLog> {
+        static LOG: std::sync::OnceLock<std::sync::Arc<dyn crate::resilience::SagaLog>> =
+            std::sync::OnceLock::new();
+        std::sync::Arc::clone(LOG.get_or_init(|| {
+            let path = crate::settings::settings_dir().map_or_else(
+                |_| std::env::temp_dir().join("cleansys-schedule-saga.log"),
+                |d| d.join("schedule-saga.log"),
+            );
+            if let Some(d) = path.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            match crate::resilience::FileSagaLog::open(&path, true) {
+                Ok(l) => std::sync::Arc::new(l),
+                // No log file: still all-or-nothing within this run, just not resumable.
+                Err(_) => std::sync::Arc::new(crate::resilience::MemoryLog::new()),
+            }
+        }))
+    }
+    fn write_intent(&self, intent: &super::schedule_txn::Intent) -> Result<()> {
+        crate::utils::write_atomic(&intent_path()?, serde_json::to_string(intent)?.as_bytes())?;
+        Ok(())
+    }
+    fn read_intent(&self) -> Result<Option<super::schedule_txn::Intent>> {
+        match std::fs::read_to_string(intent_path()?) {
+            Ok(t) => Ok(Some(
+                serde_json::from_str(&t).context("the unfinished schedule change is unreadable")?,
+            )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+    fn clear_intent(&self) -> Result<()> {
+        match std::fs::remove_file(intent_path()?) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn intent_path() -> Result<PathBuf> {
+    Ok(crate::settings::settings_dir()?.join("schedule-intent.json"))
+}
+
+/// Finish a schedule change that a crash or power cut left half done (the list and the OS job
+/// could disagree otherwise), and say so.
+pub fn recover_and_report() {
+    use super::schedule_txn::Recovered;
+    match recover_interrupted() {
+        Ok(None) => {}
+        Ok(Some(Recovered::Completed(what))) => {
+            eprintln!("CleanSys finished {what}, interrupted last time.");
+        }
+        Ok(Some(Recovered::Undone(what))) => {
+            eprintln!("CleanSys undid {what}, interrupted last time.");
+        }
+        Err(e) => eprintln!("CleanSys could not finish an interrupted schedule change: {e:#}"),
+    }
+}
+
+/// Finish a schedule change that a crash cut short (call at start-up). `Ok(None)`: nothing
+/// was pending.
+pub fn recover_interrupted() -> Result<Option<super::schedule_txn::Recovered>> {
+    super::schedule_txn::recover_with(&OsJobs)
 }
 
 /// [`upsert`] against any [`JobStore`]. Steps, each undone if a later one fails:
 /// 1. save the list (undo: save the old list);
-/// 2. remove the schedule's current OS job (undo: install the old schedule's job again,
-///    when it was enabled);
+/// 2. remove the schedule's current OS job (undo: install the old one again, when enabled);
 /// 3. install the new job when enabled (a failed install first removes what it left).
+///
+/// Written ahead and resumable: see [`super::schedule_txn`].
 pub fn upsert_with(store: &dyn JobStore, schedule: &Schedule) -> Result<Option<InstalledJob>> {
-    use crate::resilience::{Saga, run_now};
     schedule.validate()?;
-    let before = store.load();
-    let previous = before
-        .iter()
-        .find(|s| s.id == schedule.id && s.enabled)
-        .cloned();
-    let mut after = before.clone();
-    upsert_in(&mut after, schedule);
-    let id = schedule.id.as_str();
-
-    let saga = Saga::start(
-        "save the schedule",
-        |()| async { store.save(&after).map_err(|e| format!("{e:#}")) },
-        |()| async { store.save(&before).map_err(|e| format!("{e:#}")) },
-    )
-    .then(
-        "remove the current job",
-        |()| async { store.uninstall(id).map_err(|e| format!("{e:#}")) },
-        |()| async {
-            match &previous {
-                Some(p) => store.install(p).map(|_| ()).map_err(|e| format!("{e:#}")),
-                None => Ok(()),
-            }
+    let done = super::schedule_txn::transact(
+        store,
+        super::schedule_txn::Op::Upsert {
+            schedule: schedule.clone(),
         },
-    )
-    .then(
-        "install the job",
-        |()| async {
-            if !schedule.enabled {
-                return Ok(None);
-            }
-            match store.install(schedule) {
-                Ok(job) => Ok(Some(job)),
-                Err(e) => {
-                    // Whatever the failed install wrote (unit files, a crontab line) goes.
-                    let _ = store.uninstall(id);
-                    Err(format!("{e:#}"))
-                }
-            }
-        },
-        |_| async { store.uninstall(id).map_err(|e| format!("{e:#}")) },
-    );
-    let outcome = run_now(saga.run(()));
-    let undone = outcome.fully_compensated();
-    let leftovers: Vec<String> = outcome
-        .compensation_failures
-        .iter()
-        .map(|c| format!("{}: {}", c.step, c.error))
-        .collect();
-    outcome.result.map_err(|f| {
-        if undone {
-            anyhow::anyhow!("{}: {} (nothing was changed)", f.step, f.error)
-        } else {
-            anyhow::anyhow!(
-                "{}: {} (could not undo: {}; check `cleansys schedule list`)",
-                f.step,
-                f.error,
-                leftovers.join("; ")
-            )
-        }
-    })
+    )?;
+    Ok(done.job)
 }
 
 /// Save `schedule` as enabled and install its OS job.
@@ -996,46 +1014,11 @@ pub fn remove(id: &str) -> Result<()> {
 /// [`remove`] against any [`JobStore`]: remove the OS job (undo: install it again when it
 /// was enabled), then save the list without the schedule.
 pub fn remove_with(store: &dyn JobStore, id: &str) -> Result<()> {
-    use crate::resilience::{Saga, run_now};
-    let before = store.load();
-    let previous = before.iter().find(|s| s.id == id && s.enabled).cloned();
-    let after: Vec<Schedule> = before.iter().filter(|s| s.id != id).cloned().collect();
-    let changed = after.len() != before.len();
-    let saga = Saga::start(
-        "remove the job",
-        |()| async { store.uninstall(id).map_err(|e| format!("{e:#}")) },
-        |()| async {
-            match &previous {
-                Some(p) => store.install(p).map(|_| ()).map_err(|e| format!("{e:#}")),
-                None => Ok(()),
-            }
-        },
-    )
-    .then(
-        "save the schedules",
-        |()| async {
-            if changed {
-                store.save(&after).map_err(|e| format!("{e:#}"))
-            } else {
-                Ok(())
-            }
-        },
-        |()| async { store.save(&before).map_err(|e| format!("{e:#}")) },
-    );
-    let outcome = run_now(saga.run(()));
-    let undone = outcome.fully_compensated();
-    outcome.result.map_err(|f| {
-        anyhow::anyhow!(
-            "{}: {} ({})",
-            f.step,
-            f.error,
-            if undone {
-                "nothing was changed"
-            } else {
-                "could not undo everything; check `cleansys schedule list`"
-            }
-        )
-    })
+    super::schedule_txn::transact(
+        store,
+        super::schedule_txn::Op::Remove { id: id.to_string() },
+    )?;
+    Ok(())
 }
 
 /// What a schedule is doing right now, for lists and status lines.
@@ -1152,6 +1135,12 @@ mod tests {
         fail_install_of: Option<u8>,
         fail_uninstall: bool,
         saves: std::sync::atomic::AtomicUsize,
+        /// What survives a crash: the saga log and the written intent.
+        log: std::sync::Arc<crate::resilience::MemoryLog>,
+        intent: std::sync::Mutex<Option<super::super::schedule_txn::Intent>>,
+        /// The process "dies" (panics) in the n-th `install` / `uninstall` from now (0 = never).
+        die_in_install_after: std::sync::atomic::AtomicI64,
+        die_in_uninstall_after: std::sync::atomic::AtomicI64,
     }
 
     impl JobStore for FakeStore {
@@ -1166,7 +1155,27 @@ mod tests {
             *self.list.lock().unwrap() = all.to_vec();
             Ok(())
         }
+        fn saga_log(&self) -> std::sync::Arc<dyn crate::resilience::SagaLog> {
+            self.log.clone()
+        }
+        fn write_intent(&self, i: &super::super::schedule_txn::Intent) -> Result<()> {
+            *self.intent.lock().unwrap() = Some(i.clone());
+            Ok(())
+        }
+        fn read_intent(&self) -> Result<Option<super::super::schedule_txn::Intent>> {
+            Ok(self.intent.lock().unwrap().clone())
+        }
+        fn clear_intent(&self) -> Result<()> {
+            *self.intent.lock().unwrap() = None;
+            Ok(())
+        }
         fn install(&self, s: &Schedule) -> Result<InstalledJob> {
+            let o = std::sync::atomic::Ordering::SeqCst;
+            if self.die_in_install_after.load(o) > 0
+                && self.die_in_install_after.fetch_sub(1, o) == 1
+            {
+                panic!("test: the process dies while installing");
+            }
             self.leftovers.lock().unwrap().push(s.id.clone());
             if self.fail_install_of == Some(s.hour) {
                 bail!("systemctl enable failed");
@@ -1175,6 +1184,13 @@ mod tests {
             Ok(InstalledJob { backend: "fake" })
         }
         fn uninstall(&self, id: &str) -> Result<()> {
+            // 0 = never; n = dies in the n-th call from now.
+            let o = std::sync::atomic::Ordering::SeqCst;
+            if self.die_in_uninstall_after.load(o) > 0
+                && self.die_in_uninstall_after.fetch_sub(1, o) == 1
+            {
+                panic!("test: the process dies while uninstalling");
+            }
             if self.fail_uninstall {
                 bail!("permission denied");
             }
@@ -1306,6 +1322,177 @@ mod tests {
         assert_eq!(st.list.lock().unwrap().len(), 1);
         // An unknown id is fine.
         remove_with(&FakeStore::default(), "nope").unwrap();
+    }
+
+    /// Run `f` as a process that may die: a panic stands for the crash.
+    fn crashes(f: impl FnOnce()) -> bool {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err()
+    }
+
+    #[test]
+    fn a_change_cut_short_while_installing_is_finished_at_the_next_start() {
+        let st = installed();
+        st.die_in_install_after
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(crashes(|| {
+            let _ = upsert_with(&st, &enabled(7));
+        }));
+        // The crash left the list saved, the old job gone, the new one not installed: the
+        // very state the saga exists to prevent, and the intent says what was begun.
+        assert!(st.intent.lock().unwrap().is_some());
+        assert!(st.jobs.lock().unwrap().is_empty());
+        let got = super::super::schedule_txn::recover_with(&st).unwrap();
+        assert!(
+            matches!(
+                got,
+                Some(super::super::schedule_txn::Recovered::Completed(_))
+            ),
+            "{got:?}"
+        );
+        assert_eq!(
+            st.jobs.lock().unwrap()["default"].hour,
+            7,
+            "the new job runs"
+        );
+        assert_eq!(st.list.lock().unwrap()[0].hour, 7);
+        assert!(
+            st.intent.lock().unwrap().is_none(),
+            "nothing left to resume"
+        );
+        // Idempotent: a second start finds nothing to do.
+        assert_eq!(super::super::schedule_txn::recover_with(&st).unwrap(), None);
+    }
+
+    #[test]
+    fn steps_already_done_are_not_repeated_by_the_resume() {
+        let st = installed();
+        st.die_in_install_after
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+        let saves_before = st.saves.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(crashes(|| {
+            let _ = upsert_with(&st, &enabled(7));
+        }));
+        let saves_at_crash = st.saves.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(saves_at_crash, saves_before + 1);
+        super::super::schedule_txn::recover_with(&st).unwrap();
+        assert_eq!(
+            st.saves.load(std::sync::atomic::Ordering::SeqCst),
+            saves_at_crash,
+            "the list was saved before the crash: it is not saved again"
+        );
+    }
+
+    #[test]
+    fn a_crash_while_undoing_resumes_the_undoing_not_the_doing() {
+        // The install fails (so the saga starts undoing) and the process dies in the first
+        // undo step: the next start must finish undoing, never retry the failed install.
+        let st = FakeStore {
+            fail_install_of: Some(9),
+            ..installed()
+        };
+        // Installs: 1 = the new job (fails), 2 = the undo that installs the old job again.
+        // The process dies in the second, after the failure was recorded.
+        st.die_in_install_after
+            .store(2, std::sync::atomic::Ordering::SeqCst);
+        assert!(crashes(|| {
+            let _ = upsert_with(&st, &enabled(9));
+        }));
+        assert!(st.intent.lock().unwrap().is_some());
+        let got = super::super::schedule_txn::recover_with(&st).unwrap();
+        assert!(
+            matches!(got, Some(super::super::schedule_txn::Recovered::Undone(_))),
+            "{got:?}"
+        );
+        assert_eq!(st.list.lock().unwrap()[0].hour, 4, "the old list is back");
+        assert_eq!(
+            st.jobs.lock().unwrap()["default"].hour,
+            4,
+            "the old job runs again"
+        );
+        assert_eq!(
+            *st.leftovers.lock().unwrap(),
+            ["default"],
+            "no stray unit files"
+        );
+        assert!(st.intent.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn an_undo_reinstalls_only_what_was_installed_before() {
+        // `default` was paused (no job) and `other` runs: a failed change to `default` must
+        // not start a job for it, and must not touch `other`'s.
+        let st = FakeStore::default();
+        upsert_with(
+            &st,
+            &Schedule {
+                id: "other".into(),
+                ..enabled(5)
+            },
+        )
+        .unwrap();
+        upsert_with(
+            &st,
+            &Schedule {
+                enabled: false,
+                ..enabled(4)
+            },
+        )
+        .unwrap();
+        let st = FakeStore {
+            fail_install_of: Some(9),
+            ..st
+        };
+        let e = upsert_with(&st, &enabled(9)).unwrap_err().to_string();
+        assert!(
+            e.contains("systemctl enable failed"),
+            "the reason is told: {e}"
+        );
+        let jobs = st.jobs.lock().unwrap();
+        assert!(
+            !jobs.contains_key("default"),
+            "a paused schedule stays without a job"
+        );
+        assert_eq!(
+            jobs["other"].hour, 5,
+            "another schedule's job is left alone"
+        );
+        assert!(
+            !st.list
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|s| s.id == "default")
+                .unwrap()
+                .enabled
+        );
+    }
+
+    #[test]
+    fn a_new_change_first_finishes_the_one_a_crash_cut_short() {
+        let st = installed();
+        st.die_in_install_after
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(crashes(|| {
+            let _ = upsert_with(&st, &enabled(7));
+        }));
+        // The user changes it again before anything else ran: 7 is completed, then 8 applied.
+        upsert_with(&st, &enabled(8)).unwrap();
+        assert_eq!(st.jobs.lock().unwrap()["default"].hour, 8);
+        assert_eq!(st.list.lock().unwrap()[0].hour, 8);
+    }
+
+    #[test]
+    fn a_crash_during_a_removal_is_finished_too() {
+        let st = installed();
+        // Dies in the first uninstall (the job is still there, the list unchanged).
+        st.die_in_uninstall_after
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(crashes(|| {
+            let _ = remove_with(&st, "default");
+        }));
+        super::super::schedule_txn::recover_with(&st).unwrap();
+        assert!(st.jobs.lock().unwrap().is_empty());
+        assert!(st.list.lock().unwrap().is_empty());
     }
 
     #[test]
