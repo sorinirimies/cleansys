@@ -1555,10 +1555,15 @@ mod tests {
 
     #[test]
     fn view_does_not_panic_while_scanning_cleaning_or_previewing_at_every_progress() {
+        // One state for the whole test: building it loads every cleaner, which dominated the
+        // run time when it was rebuilt for each of the 20 combinations.
+        let mut state = CleanSysGui::new();
         for (done, total) in [(0usize, 0usize), (0, 4), (1, 4), (3, 4), (4, 4)] {
             for tick in [0u32, 7, 19, u32::MAX] {
                 // cleaning
-                let mut state = CleanSysGui::new();
+                state.board = cleansys_core::ScanBoard::new(&state.categories);
+                state.is_running = false;
+                state.previewing = false;
                 state.anim_tick = tick;
                 state.is_running = true;
                 state.operations_total = total;
@@ -1581,16 +1586,20 @@ mod tests {
 
     #[test]
     fn view_does_not_panic_for_the_activity_panel_in_every_state() {
-        for w in [420.0f32, 800.0, 1400.0] {
-            for logs in [0usize, 1, 300] {
+        let mut state = CleanSysGui::new();
+        state.show_log = true;
+        let mut lines = 0usize;
+        for logs in [0usize, 1, 300] {
+            // The log only grows: build it up to this size once, then try every width.
+            for i in lines..logs {
+                state.push_log(format!(
+                    "line {i} with a fairly long message to wrap around"
+                ));
+            }
+            lines = logs;
+            for w in [420.0f32, 800.0, 1400.0] {
                 for dragging in [false, true] {
-                    let mut state = CleanSysGui::new();
-                    state.show_log = true;
-                    for i in 0..logs {
-                        state.push_log(format!(
-                            "line {i} with a fairly long message to wrap around"
-                        ));
-                    }
+                    state.log_drag = None;
                     if dragging {
                         state.log_drag = Some(crate::state::LogDrag {
                             anchor_y: Some(10.0),

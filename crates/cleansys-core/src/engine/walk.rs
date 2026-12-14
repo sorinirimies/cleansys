@@ -111,7 +111,7 @@ mod tests {
         });
         names.sort();
         assert_eq!(names.len(), 6);
-        assert!(names.contains(&"c".to_string()));
+        assert!(names.iter().any(|x| x == "c"));
     }
 
     #[test]

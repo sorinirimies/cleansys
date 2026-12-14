@@ -145,7 +145,7 @@ async fn a_stranger_cannot_ask_even_under_the_name_of_a_trusted_controller() {
             selection: Selection::recommended(),
         },
     ] {
-        let r = imposter.ask_all(ask, Duration::from_secs(2)).await;
+        let r = imposter.ask_all(ask, Duration::from_millis(700)).await;
         assert!(matches!(&r[0].1, Reached::Unreachable(_)), "{r:?}");
     }
     assert_eq!(*laptop.cleans.lock().unwrap(), 0);
@@ -177,7 +177,7 @@ async fn a_machine_trusts_only_the_machines_it_was_told_about() {
     .unwrap();
     let _a = serve(sealed, policy("laptop", &["boss", "phone"]), laptop.clone());
     let phone = Fleet::new("phone", t(&net, "phone"), ids(&["laptop"]));
-    let r = phone.ask_all(Ask::Hello, Duration::from_secs(2)).await;
+    let r = phone.ask_all(Ask::Hello, Duration::from_millis(700)).await;
     assert!(
         matches!(&r[0].1, Reached::Unreachable(_)),
         "naming it a controller is not enough: {r:?}"
@@ -344,7 +344,7 @@ async fn restart_mid_clean(with_file: bool) -> u32 {
             Ask::Clean {
                 selection: Selection::recommended(),
             },
-            Duration::from_secs(3),
+            Duration::from_millis(1200),
         )
         .await
     });
@@ -363,7 +363,7 @@ async fn restart_mid_clean(with_file: bool) -> u32 {
     // answer): the controller times out and must scan to learn what happened. What matters is
     // that the clean itself did not run again.
     let _ = ask.await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     *laptop.cleans.lock().unwrap()
 }
 

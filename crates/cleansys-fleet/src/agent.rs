@@ -71,6 +71,51 @@ pub trait Runner: Send + Sync + 'static {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Engine;
 
+/// The cleaners a remote question may run: what the selection picks, **minus** every cleaner that
+/// needs root and every one riskier than `max_risk` — even when named by id. This is the line
+/// between "a trusted machine asked" and "your files are deleted", so it is a pure function with
+/// its own tests.
+///
+/// # Errors
+///
+/// A selection that names an unknown id or category.
+pub fn plan(
+    categories: Vec<cleansys_core::CleanerCategory>,
+    selection: &Selection,
+    max_risk: Risk,
+) -> anyhow::Result<Vec<cleansys_core::engine::headless::Job>> {
+    use cleansys_core::engine::headless;
+    let sel = headless::Selection {
+        ids: selection.ids.clone(),
+        categories: selection.categories.clone(),
+        recommended: selection.recommended,
+        include_moderate: selection.include_moderate,
+        ..headless::Selection::default()
+    };
+    Ok(headless::select(categories, &sel)?
+        .into_iter()
+        .filter(|j| !j.requires_root && j.risk <= max_risk)
+        .collect())
+}
+
+/// What the engine reports, in the wire form.
+pub fn reports(outcomes: Vec<cleansys_core::engine::headless::Outcome>) -> Vec<CleanerReport> {
+    use cleansys_core::engine::headless::OutcomeStatus;
+    outcomes
+        .into_iter()
+        .map(|o| CleanerReport {
+            id: o.id,
+            name: o.name,
+            bytes: o.bytes,
+            status: match o.status {
+                OutcomeStatus::Ok => "ok".into(),
+                OutcomeStatus::Skipped(w) => format!("skipped: {w}"),
+                OutcomeStatus::Failed(w) => format!("failed: {w}"),
+            },
+        })
+        .collect()
+}
+
 impl Runner for Engine {
     fn run(
         &self,
@@ -78,40 +123,17 @@ impl Runner for Engine {
         max_risk: Risk,
         dry_run: bool,
     ) -> anyhow::Result<Vec<CleanerReport>> {
-        use cleansys_core::engine::headless::{self, OutcomeStatus};
-        let sel = headless::Selection {
-            ids: selection.ids.clone(),
-            categories: selection.categories.clone(),
-            recommended: selection.recommended,
-            include_moderate: selection.include_moderate,
-            ..headless::Selection::default()
-        };
-        let jobs: Vec<_> = headless::select(cleansys_core::load_categories(), &sel)?
-            .into_iter()
-            .filter(|j| !j.requires_root && j.risk <= max_risk)
-            .collect();
+        let jobs = plan(cleansys_core::load_categories(), selection, max_risk)?;
         let opts = if dry_run {
             cleansys_core::RunOptions::preview()
         } else {
             cleansys_core::RunOptions::execute()
         };
-        let out = headless::execute(&jobs, opts);
+        let out = cleansys_core::engine::headless::execute(&jobs, opts);
         if !dry_run {
             cleansys_core::utils::clear_size_cache();
         }
-        Ok(out
-            .into_iter()
-            .map(|o| CleanerReport {
-                id: o.id,
-                name: o.name,
-                bytes: o.bytes,
-                status: match o.status {
-                    OutcomeStatus::Ok => "ok".into(),
-                    OutcomeStatus::Skipped(w) => format!("skipped: {w}"),
-                    OutcomeStatus::Failed(w) => format!("failed: {w}"),
-                },
-            })
-            .collect())
+        Ok(reports(out))
     }
 
     fn disk(&self) -> (u64, u64) {
@@ -269,6 +291,168 @@ mod tests {
 
     fn q(ask: Ask) -> Question {
         Question::new(ask)
+    }
+
+    fn item(
+        id: &str,
+        risk: Risk,
+        root: bool,
+        ran: &Arc<std::sync::atomic::AtomicU32>,
+    ) -> cleansys_core::CleanerItem {
+        use cleansys_core::cleaners::cleaned_item::{CleaningResult, cleaner_fn};
+        let ran = Arc::clone(ran);
+        cleansys_core::CleanerItem {
+            id: id.into(),
+            risk,
+            name: id.into(),
+            description: String::new(),
+            requires_root: root,
+            selected: false,
+            function: cleaner_fn(move |_| {
+                ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(CleaningResult::new())
+            }),
+            bytes_cleaned: 0,
+            last_result: None,
+            status: None,
+        }
+    }
+
+    fn cats(ran: &Arc<std::sync::atomic::AtomicU32>) -> Vec<cleansys_core::CleanerCategory> {
+        vec![cleansys_core::CleanerCategory {
+            name: "Things".into(),
+            description: String::new(),
+            items: vec![
+                item("safe-user", Risk::Safe, false, ran),
+                item("moderate-user", Risk::Moderate, false, ran),
+                item("caution-user", Risk::Caution, false, ran),
+                item("safe-root", Risk::Safe, true, ran),
+            ],
+        }]
+    }
+
+    fn ids(jobs: &[cleansys_core::engine::headless::Job]) -> Vec<&str> {
+        let mut v: Vec<&str> = jobs.iter().map(|j| j.id.as_str()).collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn a_remote_question_never_reaches_root_or_riskier_cleaners_even_by_name() {
+        let ran = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let named = |names: &[&str]| Selection {
+            ids: names.iter().map(|n| (*n).to_string()).collect(),
+            ..Selection::default()
+        };
+        let all = ["safe-user", "moderate-user", "caution-user", "safe-root"];
+        // Naming every cleaner: the root one and (above the limit) the risky ones are dropped.
+        assert_eq!(
+            ids(&plan(cats(&ran), &named(&all), Risk::Safe).unwrap()),
+            ["safe-user"]
+        );
+        assert_eq!(
+            ids(&plan(cats(&ran), &named(&all), Risk::Moderate).unwrap()),
+            ["moderate-user", "safe-user"]
+        );
+        // Even a policy that allows caution never runs a root cleaner.
+        assert_eq!(
+            ids(&plan(cats(&ran), &named(&all), Risk::Caution).unwrap()),
+            ["caution-user", "moderate-user", "safe-user"]
+        );
+        // The preset: safe, user-land; moderate only when asked and allowed.
+        assert_eq!(
+            ids(&plan(cats(&ran), &Selection::recommended(), Risk::Caution).unwrap()),
+            ["safe-user"]
+        );
+        let with_moderate = Selection {
+            include_moderate: true,
+            ..Selection::recommended()
+        };
+        assert_eq!(
+            ids(&plan(cats(&ran), &with_moderate, Risk::Caution).unwrap()),
+            ["moderate-user", "safe-user"]
+        );
+        assert_eq!(
+            ids(&plan(cats(&ran), &with_moderate, Risk::Safe).unwrap()),
+            ["safe-user"]
+        );
+        // A whole category: the same filters apply.
+        let cat = Selection {
+            categories: vec!["things".into()],
+            ..Selection::default()
+        };
+        assert_eq!(
+            ids(&plan(cats(&ran), &cat, Risk::Safe).unwrap()),
+            ["safe-user"]
+        );
+        // Nothing runs while planning, and an unknown name is an error, not an empty plan.
+        assert_eq!(ran.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(plan(cats(&ran), &named(&["no-such-cleaner"]), Risk::Safe).is_err());
+    }
+
+    #[test]
+    fn the_real_engine_reports_a_disk_refuses_unknown_names_and_never_touches_files_on_a_dry_run() {
+        let (total, free) = Engine.disk();
+        assert!(total > 0 && free <= total, "{total} {free}");
+        let unknown = Selection {
+            ids: vec!["no-such-cleaner".into()],
+            ..Selection::default()
+        };
+        assert!(Engine.run(&unknown, Risk::Safe, true).is_err());
+        assert!(
+            Engine.run(&unknown, Risk::Safe, false).is_err(),
+            "and never a half run"
+        );
+        // A dry run of nothing is an empty report, not an error.
+        let none = Engine.run(
+            &Selection {
+                categories: vec!["user".into()],
+                ..Selection::default()
+            },
+            Risk::Safe,
+            true,
+        );
+        assert!(none.is_ok());
+    }
+
+    #[test]
+    fn debug_output_names_the_policy_and_the_question() {
+        let a = Agent::new(Policy::read_only("box"), Arc::new(Fake::default()));
+        assert!(format!("{a:?}").contains("box"));
+    }
+
+    #[test]
+    fn engine_outcomes_become_wire_reports() {
+        use cleansys_core::engine::headless::{Outcome, OutcomeStatus};
+        let o = |id: &str, bytes, status| Outcome {
+            id: id.into(),
+            name: format!("{id} name"),
+            category: "c".into(),
+            risk: Risk::Safe,
+            requires_root: false,
+            bytes,
+            items: Vec::new(),
+            status,
+        };
+        let r = reports(vec![
+            o("a", 5, OutcomeStatus::Ok),
+            o("b", 0, OutcomeStatus::Skipped("app is running".into())),
+            o("c", 0, OutcomeStatus::Failed("boom".into())),
+        ]);
+        let got: Vec<(&str, u64, &str)> = r
+            .iter()
+            .map(|c| (c.id.as_str(), c.bytes, c.status.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a", 5, "ok"),
+                ("b", 0, "skipped: app is running"),
+                ("c", 0, "failed: boom")
+            ]
+        );
+        assert_eq!(r[0].name, "a name");
+        assert!(reports(Vec::new()).is_empty());
     }
 
     #[test]

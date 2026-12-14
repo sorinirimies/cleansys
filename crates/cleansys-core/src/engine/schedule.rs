@@ -1542,7 +1542,7 @@ mod tests {
         assert!(cron_line(&h, exe, Path::new("/l")).starts_with("5 * * * *"));
         assert!(!launchd_plist(&h, exe, Path::new("/l")).contains("<key>Hour</key>"));
         let a = schtasks_args(&h, exe);
-        assert!(a.contains(&"HOURLY".to_string()) && a.contains(&"00:05".to_string()));
+        assert!(a.iter().any(|x| x == "HOURLY") && a.iter().any(|x| x == "00:05"));
     }
 
     #[test]
@@ -1559,7 +1559,7 @@ mod tests {
         assert!(t.contains("OnUnitActiveSec=10min") && !t.contains("OnCalendar"));
         assert!(t.contains("OnActiveSec=10min") && !t.contains("OnBootSec"));
         let a = schtasks_args(&m, exe);
-        assert!(a.contains(&"MINUTE".to_string()) && a.contains(&"10".to_string()));
+        assert!(a.iter().any(|x| x == "MINUTE") && a.iter().any(|x| x == "10"));
         m.interval_minutes = 1;
         assert_eq!(m.describe(), "Every minute");
         m.interval_minutes = 0;
@@ -1640,7 +1640,7 @@ mod tests {
         let exe = Path::new("/bin/cleansys");
         assert!(cron_line(&s, exe, Path::new("/l")).contains("--schedule 2"));
         assert!(launchd_plist(&s, exe, Path::new("/l")).contains(&format!("{LAUNCHD_LABEL}.2")));
-        assert!(schtasks_args(&s, exe).contains(&"CleanSys-2".to_string()));
+        assert!(schtasks_args(&s, exe).iter().any(|x| x == "CleanSys-2"));
         assert!(systemd_units(&s, exe).0.contains("--schedule 2"));
     }
 
