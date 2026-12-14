@@ -42,7 +42,7 @@ can free *before* you delete anything, never touches system folders, and can run
 | Windows (Scoop) | `scoop bucket add sorinirimies https://github.com/sorinirimies/scoop-bucket`, then `scoop install sorinirimies/cleansys` |
 | Debian 12+, Ubuntu 22.04+, Pop!_OS, Mint (apt) | add the repository once ([below](#apt-repository)); updates then come with the system |
 | Fedora, openSUSE | the `.rpm` from the [Releases page](https://github.com/sorinirimies/cleansys/releases/latest) |
-| Arch (AUR) | `paru -S cleansys-bin` (prebuilt) or `paru -S cleansys` (built from source) |
+| Arch, EndeavourOS, Manjaro | `yay -S cleansys` after adding the repository once ([below](#arch-linux)) |
 | Linux (Snap) | `sudo snap install cleansys --classic` (terminal UI + CLI), `cleansys-web --classic` (web UI) |
 | Linux (Flatpak) | `flatpak install flathub io.github.sorinirimies.CleanSys` (the desktop app) |
 | Nix | `nix run github:sorinirimies/cleansys` (also `#cleansys-gui`, `#cleansys-web`) |
@@ -65,8 +65,6 @@ sudo apt update
 sudo apt install cleansys cleansys-gui cleansys-web
 ```
 
-**Arch without the AUR:** every release attaches a `PKGBUILD` (`curl -fsSLO https://github.com/sorinirimies/cleansys/releases/latest/download/PKGBUILD && makepkg -si`).
-
 **From source:** `git clone https://github.com/sorinirimies/cleansys && cd cleansys && cargo build --workspace --release`.
 
 **Notes.** The macOS app is not notarized: if macOS refuses to open it, run
@@ -80,6 +78,52 @@ like any other installed program, without that sandbox, and Snap asks you to typ
 confirm you are fine with that. CleanSys still never deletes anything without showing it first.
 If you prefer no flag, the apt repository above gives the same app on Ubuntu.
 Release files, per app: `.deb` / `.rpm` (amd64, arm64), AppImage, `.tar.gz` (+ `.sha256`), one universal DMG, a Windows setup `.exe` and per-app `.zip`.
+
+### Arch Linux
+<a id="arch-linux"></a>
+
+Works on Arch, EndeavourOS, Manjaro and CachyOS (x86_64). Prebuilt packages come from the
+[arch-repo](https://github.com/sorinirimies/arch-repo) pacman repository, which repacks each
+release, so `yay`, `paru` and `pacman` find CleanSys by name and updates come with
+`yay -Syu`. The package installs `cleansys`, `cleansys-gui` and `cleansys-web`, the desktop entries and the icons.
+
+**1. Add the repository, once** (safe to run again). bash, zsh or any POSIX `sh`:
+
+```sh
+U=https://github.com/sorinirimies/arch-repo/releases/download/x86_64
+grep -q '^\[sorinirimies\]' /etc/pacman.conf || printf '\n[sorinirimies]\nSigLevel = Optional TrustAll\nServer = %s\n' "$U" | sudo tee -a /etc/pacman.conf >/dev/null
+```
+
+Nushell:
+
+```nu
+let url = "https://github.com/sorinirimies/arch-repo/releases/download/x86_64"
+if not (open --raw /etc/pacman.conf | str contains "[sorinirimies]") {
+    $"\n[sorinirimies]\nSigLevel = Optional TrustAll\nServer = ($url)\n" | ^sudo tee -a /etc/pacman.conf | ignore
+}
+```
+
+**2. Install:**
+
+```sh
+sudo pacman -Syu cleansys      # or: yay -S cleansys
+```
+
+**Check it:** `pacman -Si cleansys` shows `Repository : sorinirimies`.
+
+**Troubleshooting**
+
+| You see | Fix |
+|---|---|
+| `target not found: cleansys` | Run `sudo pacman -Sy` (or `yay -Syu`) first; check `pacman-conf --repo=sorinirimies Server` prints the URL on one line. |
+| `failed retrieving file … .sig` / `404` | The `SigLevel` line is missing or split over two lines. Open `/etc/pacman.conf` and make the block exactly three lines (`[sorinirimies]`, `SigLevel = Optional TrustAll`, `Server = …`). |
+| `unknown trust` / `invalid or corrupted package` | The repo is not signed yet; keep `SigLevel = Optional TrustAll` until the signed setup is announced in the arch-repo README. |
+| `error: unable to lock database` | Another pacman or yay is running; wait for it, or remove `/var/lib/pacman/db.lck` if none is. |
+
+**Remove:** `sudo pacman -Rns cleansys`; to drop the repository too, delete the `[sorinirimies]` block from `/etc/pacman.conf`.
+
+The repository is unsigned for now, so the packages are only protected by HTTPS from GitHub.
+Prefer to build it yourself? Use `cargo install` or build from source.
 
 ## 🚀 Quick start
 
