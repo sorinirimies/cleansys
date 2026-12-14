@@ -3,7 +3,7 @@ use ratatui::{
     Frame,
     layout::Rect,
     style::{Modifier, Style},
-    text::{Line, Span},
+    text::Line,
 };
 
 /// Password prompt component for sudo authentication
@@ -115,38 +115,25 @@ impl PasswordPrompt {
             return;
         }
 
-        use tui_dialogs::{Dialog, Tone};
+        use tui_dialogs::{Dialog, InputState};
         let th = crate::theme::th();
-        let mut lines = vec![
-            Line::raw(""),
-            Line::from(vec![
-                Span::styled("Password: ", Style::default().fg(th.accent)),
-                Span::styled(
-                    "•".repeat(self.password_input.chars().count()),
-                    Style::default()
-                        .fg(th.foreground)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled("_", Style::default().fg(th.warning)),
-            ]),
-        ];
-        if let Some(error) = &self.error_message {
-            lines.push(Line::raw(""));
-            lines.push(Line::styled(
-                format!("✖ {error}"),
-                Style::default().fg(th.error),
-            ));
-        }
-        let dialog = Dialog::new("Authentication Required")
+        let typed = InputState::with_text(self.password_input.as_str());
+        let mut dialog = Dialog::password("Authentication Required", "Password:", &typed)
             .theme(crate::theme::dialog_theme(&th))
-            .tone(Tone::Warning)
             .message(
-                "System Cleaner Authentication\n\nSystem cleaners require root privileges to \
-                 clean system files.\nPlease enter your password to continue:",
+                "System cleaners require root privileges to clean system files.\n\
+                 Please enter your password to continue:",
             )
-            .lines(lines)
-            .hint("Press Enter to authenticate | ESC to cancel")
+            .buttons(Vec::<&str>::new())
+            .hint("Enter: authenticate · Esc: cancel")
             .hint_style(Style::default().fg(th.muted).add_modifier(Modifier::ITALIC));
+        if let Some(error) = &self.error_message {
+            dialog = dialog.lines([
+                Line::raw(""),
+                Line::styled(format!("✖ {error}"), Style::default().fg(th.error)),
+            ]);
+        }
         f.render_widget(&dialog, area);
     }
 }
+

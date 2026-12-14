@@ -51,7 +51,7 @@ church-schedule   = { version = "0.11" }
 ratatui       = "0.30"
 crossterm     = "0.29"
 tui-checkbox  = "0.6"
-tui-dialogs   = "0.1"
+tui-dialogs   = "0.3"
 tui-chart     = "0.7"
 tui-piechart  = "1.4"
 tui-nuances   = "0.1.14"
