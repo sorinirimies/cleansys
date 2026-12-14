@@ -412,8 +412,9 @@ async fn main() -> Result<()> {
                 transport(&net, &name)?,
                 policy,
                 Arc::new(Engine),
-                Some(home.seen()),
-            );
+                &home.seen(),
+            )
+            .with_context(|| format!("the answered-questions file {}", home.seen().display()))?;
             eprintln!(
                 "cleansys agent `{name}` on {}: {}",
                 net.broker,

@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use church_actor::{
-    ActorHandle, Node, NodeConfig, NodeHandle, NodeId, RemoteAskError, Transport, spawn,
+    ActorHandle, DedupeStore, IncrementalDedupeStore, Node, NodeConfig, NodeHandle, NodeId,
+    RemoteAskError, Transport, spawn,
 };
 use church_schedule::Schedule;
 
@@ -39,25 +40,46 @@ impl std::fmt::Debug for AgentHandle {
     }
 }
 
+/// Most controllers an agent remembers questions of (more would only be strangers: they are
+/// not trusted, and a node drops what comes from beyond this many senders).
+pub const MAX_CONTROLLERS: usize = 256;
+
 /// Start this machine's agent on `transport`. Questions queue in a mailbox of 8; the
 /// agent answers them one at a time. The memory of questions already answered lives in RAM.
 pub fn serve<T: Transport>(transport: T, policy: Policy, runner: Arc<dyn Runner>) -> AgentHandle {
-    serve_with(transport, policy, runner, None)
+    start(transport, policy, runner, None)
 }
 
-/// [`serve`], remembering the questions already answered in `seen` (a file): an agent that
-/// restarts while a controller still resends a clean does not run that clean twice.
+/// [`serve`], remembering the questions already answered in the file `seen` (one record per
+/// controller, bounded, repaired after a torn write): an agent that restarts while a
+/// controller still resends a clean does not run that clean twice.
+///
+/// # Errors
+///
+/// The file cannot be opened, or is damaged beyond a torn last record.
 pub fn serve_with<T: Transport>(
     transport: T,
     policy: Policy,
     runner: Arc<dyn Runner>,
-    seen: Option<std::path::PathBuf>,
+    seen: &std::path::Path,
+) -> std::io::Result<AgentHandle> {
+    if let Some(d) = seen.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let store = IncrementalDedupeStore::open(seen, MAX_CONTROLLERS)?;
+    Ok(start(transport, policy, runner, Some(Arc::new(store))))
+}
+
+fn start<T: Transport>(
+    transport: T,
+    policy: Policy,
+    runner: Arc<dyn Runner>,
+    seen: Option<Arc<dyn DedupeStore>>,
 ) -> AgentHandle {
     let id = NodeId::new(&policy.name);
     let config = NodeConfig {
-        dedupe_store: seen.map(|p| {
-            Arc::new(church_actor::FileDedupeStore::new(p)) as Arc<dyn church_actor::DedupeStore>
-        }),
+        dedupe_store: seen,
+        max_senders: MAX_CONTROLLERS,
         ..node_config()
     };
     let node = Node::new(id, transport, config);

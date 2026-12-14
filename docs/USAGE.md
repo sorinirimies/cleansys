@@ -254,7 +254,7 @@ WantedBy=default.target
 - Scanning is a dry run. Cleaning is off unless the machine itself says `--allow-clean --controller <name>`; a refused clean never reaches the engine.
 - Never a root cleaner, never above `--max-risk` (`safe`; `moderate` at most; `caution` is never run remotely).
 - One question at a time per machine (the agent is an actor), so two controllers never clean one machine at once; a question resent after a lost frame runs once.
-- An agent remembers the questions it answered in `~/.config/cleansys/fleet-seen.bin`: restarted while a controller still resends a clean, it does not run it twice.
+- An agent remembers the questions it answered in `~/.config/cleansys/fleet-seen.log`: restarted while a controller still resends a clean, it does not run it twice.
 - A switched-off machine is reported as unreachable after `--wait` seconds; the others answer meanwhile. `--json` for scripts.
 
 ## More screenshots

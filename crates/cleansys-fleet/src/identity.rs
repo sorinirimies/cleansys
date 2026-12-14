@@ -53,7 +53,7 @@ impl Home {
 
     /// The questions an agent has answered, kept across restarts.
     pub fn seen(&self) -> PathBuf {
-        self.0.join("fleet-seen.bin")
+        self.0.join("fleet-seen.log")
     }
 }
 

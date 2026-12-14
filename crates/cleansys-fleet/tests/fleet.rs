@@ -302,14 +302,18 @@ async fn an_agent_keeps_its_memory_of_answered_questions_in_a_file() {
     let seen = dir.path().join("seen.bin");
     let net = MemoryNetwork::new();
     let laptop = Arc::new(Fake::default());
-    let _agent = cleansys_fleet::fleet::serve_with(
+    let agent = cleansys_fleet::fleet::serve_with(
         t(&net, "laptop"),
         policy("laptop", &["boss"]),
         laptop.clone(),
-        Some(seen.clone()),
-    );
+        &seen,
+    )
+    .unwrap();
     let boss = Fleet::new("boss", t(&net, "boss"), ids(&["laptop"]));
-    assert!(!seen.exists());
+    // Opened (and so created, or failing, or repaired) when the agent starts, not at the first
+    // question: a bad path is known at once.
+    assert!(seen.exists());
+    let empty = std::fs::metadata(&seen).unwrap().len();
     let r = boss
         .ask_all(
             Ask::Clean {
@@ -322,12 +326,25 @@ async fn an_agent_keeps_its_memory_of_answered_questions_in_a_file() {
         matches!(&r[0].1, Reached::Answered(Answer::Report(_))),
         "{r:?}"
     );
-    let first = std::fs::read(&seen).expect("written when the question was taken");
-    assert!(!first.is_empty());
+    let first = std::fs::metadata(&seen).unwrap().len();
+    assert!(first > empty, "written when the question was taken");
     boss.ask_all(Ask::Hello, WAIT).await;
-    assert_ne!(
-        std::fs::read(&seen).unwrap(),
-        first,
+    assert!(
+        std::fs::metadata(&seen).unwrap().len() > first,
         "updated with every question"
     );
+    // A crash can tear the last record: the agent starts anyway (the torn bit is cut off).
+    drop(agent);
+    let len = std::fs::metadata(&seen).unwrap().len();
+    let f = std::fs::OpenOptions::new().write(true).open(&seen).unwrap();
+    f.set_len(len - 3).unwrap();
+    drop(f);
+    let net2 = MemoryNetwork::new();
+    let again = cleansys_fleet::fleet::serve_with(
+        t(&net2, "laptop"),
+        policy("laptop", &[]),
+        Arc::new(Fake::default()),
+        &seen,
+    );
+    assert!(again.is_ok(), "a torn last record is repaired");
 }

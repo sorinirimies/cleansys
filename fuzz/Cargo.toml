@@ -11,6 +11,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 serde_json = "1"
 cleansys-core = { path = "../crates/cleansys-core" }
+cleansys-fleet = { path = "../crates/cleansys-fleet" }
+church-actor = { version = "0.11", features = ["mqtt", "secure"] }
 
 # Not part of the main workspace (needs nightly).
 [workspace]
@@ -36,5 +38,17 @@ doc = false
 [[bin]]
 name = "settings_json"
 path = "fuzz_targets/settings_json.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fleet_wire"
+path = "fuzz_targets/fleet_wire.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fleet_peers"
+path = "fuzz_targets/fleet_peers.rs"
 test = false
 doc = false
