@@ -34,6 +34,12 @@ fn command(root: &Path) -> Command {
     if let Some(v) = std::env::var_os("LLVM_PROFILE_FILE") {
         c.env("LLVM_PROFILE_FILE", v);
     }
+    // Windows needs these (Winsock, the system directories) even with a clean environment.
+    for key in ["SystemRoot", "SYSTEMDRIVE", "windir"] {
+        if let Some(v) = std::env::var_os(key) {
+            c.env(key, v);
+        }
+    }
     c
 }
 
@@ -74,7 +80,18 @@ fn start(root: &Path, host: &str) -> Server {
     let out = lines(child.stdout.take().unwrap());
     let err = lines(child.stderr.take().unwrap());
     // "cleansys-web listening on http://127.0.0.1:PORT"
-    let line = out.recv_timeout(Duration::from_secs(60)).expect("a banner");
+    let line = out
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|e| {
+            // Say why the server did not come up (its exit status and what it printed).
+            let status = child.try_wait();
+            let mut said = String::new();
+            while let Ok(l) = err.try_recv() {
+                said.push_str(&l);
+                said.push('\n');
+            }
+            panic!("a banner: {e} (exit {status:?}); stderr:\n{said}")
+        });
     let addr = line
         .strip_prefix("cleansys-web listening on http://")
         .unwrap_or_else(|| panic!("unexpected banner: {line}"))
