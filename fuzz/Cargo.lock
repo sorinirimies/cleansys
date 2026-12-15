@@ -290,9 +290,9 @@ dependencies = [
 
 [[package]]
 name = "church-actor"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7d600d797b94de574d3946877d66698e9e00331b7fa9499b01670c92d44300a"
+checksum = "af9a2ea1e4c6a6ec71005701eb40b5fee445018180821f7b2548f9060483ccbd"
 dependencies = [
  "church-schedule",
  "church-seal",
@@ -303,15 +303,15 @@ dependencies = [
 
 [[package]]
 name = "church-clock"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c49e53f6926ebb3a7196a9ecce5b244207557677bc949f7efd88401a3e09eab5"
+checksum = "d24c8843cad648906cccbbb79e694b28373d318dfdecb927ad7ebf907d70184f"
 
 [[package]]
 name = "church-resilience"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "573adfaf5d07fc40aac7b1977a98c8a9f2bb44ecb98a1ab15cac8eebbf7ce1af"
+checksum = "47f43cd08391612087ab2cd205e978aacf542ecfeb12abd42e20859f9185c9a2"
 dependencies = [
  "async-lock",
  "church-clock",
@@ -323,9 +323,9 @@ dependencies = [
 
 [[package]]
 name = "church-saga"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f95764a35fd8e9f1bab078859fc3b077810fb0e12bf28af594404b3880addc26"
+checksum = "e9281d107b98bad687052b5a61e16a500f537f170eba9a58eb1b69b5fba3377c"
 dependencies = [
  "church-schedule",
  "miniz_oxide",
@@ -333,18 +333,18 @@ dependencies = [
 
 [[package]]
 name = "church-schedule"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0de7bc612e8ee45b3288dfdf9421f2de19e74be7abdd6a8bd9a9221dd50760eb"
+checksum = "a46ab69b9bfeb02c8b5696ef18975f7f525bf94787b262fa3e0a36c6d9c80bc3"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "church-seal"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d55456c8f41b80930bbac6e78549a9cab68e9ae665f59aa0d2f26534d9930cb"
+checksum = "15583cbc1112cdb676b65758aa3b11f98709d8fe0bd86b6ef1c90ce5250f8131"
 dependencies = [
  "chacha20poly1305",
  "church-clock",
@@ -360,9 +360,9 @@ dependencies = [
 
 [[package]]
 name = "church-stm"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f178d9c3967e3fb3180fd5539eb6b3d85a298b2f64421d3f2bf5166fbbc6506"
+checksum = "028634fdbe6c972b087b80e0d4f6fee0af5cd44a4d164b951258e37f27de76e7"
 dependencies = [
  "hashbrown",
  "loom",
@@ -743,9 +743,9 @@ checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
 
 [[package]]
 name = "generator"
-version = "0.8.14"
+version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f4c75492d92a9ef4d26223a3d35070a9a652e5ad0c8bec7af0fdea63797c344"
+checksum = "aa83ebf2cebe8c974e052e120d354ccfd167556e0530602579f1ade5c2fae4b9"
 dependencies = [
  "libc",
  "log",
@@ -1026,9 +1026,9 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "miniz_oxide"
-version = "0.8.9"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
 ]
@@ -1810,9 +1810,9 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "pin-project-lite",
  "tracing-attributes",
@@ -1852,9 +1852,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.23"
+version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
  "matchers",
  "nu-ansi-term",
