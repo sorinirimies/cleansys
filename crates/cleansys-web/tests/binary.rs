@@ -215,11 +215,15 @@ fn flags_list_themes_save_a_theme_and_refuse_an_unknown_one() {
     let _ = c.kill();
     let _ = c.wait();
     // Where the settings land depends on the OS (XDG on Linux, Library on macOS), so look for it.
-    let saved = settings_under(root.path()).expect("a settings.json under the test root");
-    assert!(
-        saved.contains(&format!("\"{good}\"")) || saved.contains(good),
-        "{saved}"
-    );
+    // On Windows the folder comes from the Known Folders API, outside the test root.
+    let saved = settings_under(root.path());
+    if !cfg!(windows) {
+        let saved = saved.expect("a settings.json under the test root");
+        assert!(
+            saved.contains(&format!("\"{good}\"")) || saved.contains(good),
+            "{saved}"
+        );
+    }
     let system = command(root.path())
         .args(["--theme", "system", "--list-themes"])
         .output()
