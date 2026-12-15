@@ -50,7 +50,7 @@ def main [version: string, --remote: string = "origin", --timeout-min: int = 90,
         return
     }
     ^git tag -d $tag | ignore
-    red $"CI on ($sha | str substring 0..<7) is ($v): ($tag) was NOT pushed (local tag removed)."
+    red $"CI on ($sha | str substring 0..<7) is ($v): ($tag) was NOT pushed, local tag removed."
     print $"fix it, push the fix, then: just release-tag ($version)"
     exit 1
 }
