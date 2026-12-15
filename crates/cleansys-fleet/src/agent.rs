@@ -393,7 +393,11 @@ mod tests {
     #[test]
     fn the_real_engine_reports_a_disk_refuses_unknown_names_and_never_touches_files_on_a_dry_run() {
         let (total, free) = Engine.disk();
+        // No disk usage is reported off Unix (`disk_usage` is `None` there).
+        #[cfg(unix)]
         assert!(total > 0 && free <= total, "{total} {free}");
+        #[cfg(not(unix))]
+        let _ = (total, free);
         let unknown = Selection {
             ids: vec!["no-such-cleaner".into()],
             ..Selection::default()
