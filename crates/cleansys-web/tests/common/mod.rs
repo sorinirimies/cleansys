@@ -38,6 +38,11 @@ pub(crate) fn sandbox() -> &'static Sandbox {
         std::fs::write(project.join("target/debug/big.bin"), vec![b'x'; 200_000])
             .expect("sandbox build output");
         std::fs::create_dir_all(root.join("tmp")).expect("sandbox tmp");
+        // Windows resolves the known folders from %USERPROFILE% and fails for a missing one
+        // (`BaseDirs::new` is then `None`), so make the default AppData folders exist.
+        for dir in ["AppData/Roaming", "AppData/Local"] {
+            std::fs::create_dir_all(root.join(dir)).expect("sandbox AppData");
+        }
         // SAFETY: runs once, inside `get_or_init`, before any server thread reads the
         // environment (every test calls `sandbox()` first).
         unsafe {
