@@ -1007,6 +1007,10 @@ name = "church-saga"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f95764a35fd8e9f1bab078859fc3b077810fb0e12bf28af594404b3880addc26"
+dependencies = [
+ "church-schedule",
+ "miniz_oxide 0.8.9",
+]
 
 [[package]]
 name = "church-schedule"
@@ -1033,6 +1037,16 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "church-sim"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec12b9b037e41323b8c3c8f323e43eb3025845e215e533df9da522c741d10691"
+dependencies = [
+ "church-actor",
+ "church-schedule",
 ]
 
 [[package]]
@@ -1157,6 +1171,7 @@ dependencies = [
  "church-actor",
  "church-schedule",
  "church-seal",
+ "church-sim",
  "clap",
  "cleansys-core",
  "serde",
