@@ -1933,3 +1933,56 @@ fn key_release_does_not_close_the_password_prompt() {
     .unwrap();
     assert!(!app.password_prompt.is_visible());
 }
+
+#[test]
+fn password_prompt_takes_one_character_per_keystroke() {
+    let mut app = app_with_categories();
+    app.password_prompt.show();
+    app.needs_sudo = true;
+
+    press_release(&mut app, KeyCode::Char('a'));
+    press_release(&mut app, KeyCode::Char('b'));
+    assert_eq!(
+        app.password_prompt.typed_len_for_tests(),
+        2,
+        "press+release must not type each character twice"
+    );
+
+    press_release(&mut app, KeyCode::Backspace);
+    assert_eq!(
+        app.password_prompt.typed_len_for_tests(),
+        1,
+        "press+release of Backspace deletes one character"
+    );
+
+    // A lone release neither types nor deletes.
+    release(&mut app, KeyCode::Char('z'));
+    release(&mut app, KeyCode::Backspace);
+    assert_eq!(app.password_prompt.typed_len_for_tests(), 1);
+}
+
+#[test]
+fn password_prompt_swallows_navigation_keys_and_cancel_forgets_input() {
+    let mut app = app_with_categories();
+    app.password_prompt.show();
+    app.needs_sudo = true;
+    let before = app.item_list_state.selected();
+
+    press_release(&mut app, KeyCode::Char('q'));
+    press_release(&mut app, KeyCode::Down);
+    assert!(
+        app.password_prompt.is_visible(),
+        "q must not quit or close it"
+    );
+    assert_eq!(app.item_list_state.selected(), before, "list must not move");
+    assert_eq!(
+        app.password_prompt.typed_len_for_tests(),
+        1,
+        "q is typed text"
+    );
+
+    press_release(&mut app, KeyCode::Esc);
+    assert!(!app.password_prompt.is_visible());
+    assert!(!app.needs_sudo);
+    assert_eq!(app.password_prompt.typed_len_for_tests(), 0);
+}

@@ -69,6 +69,14 @@ impl PasswordPrompt {
         self.authenticated = true;
     }
 
+    /// Number of characters typed so far, for tests that check a keystroke
+    /// is entered exactly once. Debug builds only, like
+    /// [`Self::mark_authenticated_for_tests`]; never shipped in a release binary.
+    #[cfg(debug_assertions)]
+    pub fn typed_len_for_tests(&self) -> usize {
+        self.password_input.chars().count()
+    }
+
     /// Add a character to the password input
     pub fn add_char(&mut self, c: char) {
         self.password_input.push(c);
@@ -134,5 +142,62 @@ impl PasswordPrompt {
             ]);
         }
         f.render_widget(&dialog, area);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starts_hidden_and_unauthenticated() {
+        let p = PasswordPrompt::new();
+        assert!(!p.is_visible());
+        assert!(!p.is_authenticated());
+        assert_eq!(p.typed_len_for_tests(), 0);
+    }
+
+    #[test]
+    fn show_clears_previous_input_and_error() {
+        let mut p = PasswordPrompt::new();
+        p.add_char('a');
+        p.error_message = Some("nope".into());
+        p.show();
+        assert!(p.is_visible());
+        assert_eq!(p.typed_len_for_tests(), 0);
+        assert!(p.error_message.is_none());
+    }
+
+    #[test]
+    fn add_and_remove_char_edit_the_end() {
+        let mut p = PasswordPrompt::new();
+        for c in "héy".chars() {
+            p.add_char(c);
+        }
+        assert_eq!(p.typed_len_for_tests(), 3);
+        p.remove_char();
+        assert_eq!(p.typed_len_for_tests(), 2);
+        p.remove_char();
+        p.remove_char();
+        p.remove_char(); // backspace on empty is a no-op
+        assert_eq!(p.typed_len_for_tests(), 0);
+    }
+
+    #[test]
+    fn cancel_hides_and_forgets_the_input() {
+        let mut p = PasswordPrompt::new();
+        p.show();
+        p.add_char('x');
+        p.cancel();
+        assert!(!p.is_visible());
+        assert_eq!(p.typed_len_for_tests(), 0);
+        assert!(!p.is_authenticated());
+    }
+
+    #[test]
+    fn mark_authenticated_sets_the_session_flag() {
+        let mut p = PasswordPrompt::new();
+        p.mark_authenticated_for_tests();
+        assert!(p.is_authenticated());
     }
 }
