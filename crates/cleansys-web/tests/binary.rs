@@ -214,7 +214,8 @@ fn flags_list_themes_save_a_theme_and_refuse_an_unknown_one() {
     assert!(banner.contains("listening"), "{banner}");
     let _ = c.kill();
     let _ = c.wait();
-    let saved = std::fs::read_to_string(root.path().join("config/cleansys/settings.json")).unwrap();
+    // Where the settings land depends on the OS (XDG on Linux, Library on macOS), so look for it.
+    let saved = settings_under(root.path()).expect("a settings.json under the test root");
     assert!(
         saved.contains(&format!("\"{good}\"")) || saved.contains(good),
         "{saved}"
@@ -224,4 +225,19 @@ fn flags_list_themes_save_a_theme_and_refuse_an_unknown_one() {
         .output()
         .unwrap();
     assert!(system.status.success());
+}
+
+/// The contents of the first `settings.json` found under `dir`.
+fn settings_under(dir: &Path) -> Option<String> {
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = settings_under(&path) {
+                return Some(found);
+            }
+        } else if path.file_name().is_some_and(|n| n == "settings.json") {
+            return std::fs::read_to_string(path).ok();
+        }
+    }
+    None
 }
