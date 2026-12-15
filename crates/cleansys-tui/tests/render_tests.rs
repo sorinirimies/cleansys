@@ -1155,8 +1155,17 @@ fn the_machines_screen_shows_a_live_fleet_asks_before_cleaning_and_redraws_on_ch
         "asking: the spinner-free screen still wants ticks"
     );
     let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !screen(&mut app).contains("reclaimable") {
-        assert!(std::time::Instant::now() < end, "no scan result");
+    // Every machine must have answered (not only the first): `c` asks about the scanned ones.
+    loop {
+        let text = screen(&mut app);
+        // `gone` never answers, so its line says `scanning…` for good.
+        let pending = text
+            .lines()
+            .any(|l| (l.contains("laptop") || l.contains("nas")) && l.contains("scanning…"));
+        if text.contains("reclaimable") && !pending {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "no scan result: {text}");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(app.machines_changed(), "an answer arrived: draw");
