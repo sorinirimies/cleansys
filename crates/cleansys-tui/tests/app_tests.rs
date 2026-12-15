@@ -1866,3 +1866,70 @@ fn key_release_events_are_ignored_for_navigation_tab_and_quit() {
         .unwrap();
     assert!(!should_quit);
 }
+
+fn press_release(app: &mut App, code: KeyCode) {
+    for kind in [KeyEventKind::Press, KeyEventKind::Release] {
+        app.handle_key(KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind))
+            .unwrap();
+    }
+}
+
+fn release(app: &mut App, code: KeyCode) {
+    app.handle_key(KeyEvent::new_with_kind(
+        code,
+        KeyModifiers::NONE,
+        KeyEventKind::Release,
+    ))
+    .unwrap();
+}
+
+#[test]
+fn space_press_and_release_toggles_a_cleaner_once() {
+    let mut app = app_with_categories();
+    assert!(!app.categories[0].items[0].selected);
+    press_release(&mut app, KeyCode::Char(' '));
+    assert!(
+        app.categories[0].items[0].selected,
+        "a double toggle would leave it unselected"
+    );
+}
+
+#[test]
+fn key_release_does_not_answer_the_run_confirmation() {
+    let mut app = app_with_categories();
+    app.confirmation_mode = true;
+    app.categories[0].items[0].selected = true;
+    app.request_run().unwrap();
+    assert!(app.awaiting_run_confirmation);
+
+    release(&mut app, KeyCode::Enter);
+    release(&mut app, KeyCode::Char('y'));
+    assert!(app.awaiting_run_confirmation, "release must not confirm");
+    assert!(!app.is_running);
+
+    release(&mut app, KeyCode::Esc);
+    assert!(app.awaiting_run_confirmation, "release must not cancel");
+}
+
+#[test]
+fn key_release_does_not_close_the_password_prompt() {
+    let mut app = app_with_categories();
+    app.password_prompt.show();
+    app.needs_sudo = true;
+
+    release(&mut app, KeyCode::Esc);
+    assert!(
+        app.password_prompt.is_visible(),
+        "Esc release must not cancel"
+    );
+    assert!(app.needs_sudo);
+
+    // The Press still cancels.
+    app.handle_key(KeyEvent::new_with_kind(
+        KeyCode::Esc,
+        KeyModifiers::NONE,
+        KeyEventKind::Press,
+    ))
+    .unwrap();
+    assert!(!app.password_prompt.is_visible());
+}

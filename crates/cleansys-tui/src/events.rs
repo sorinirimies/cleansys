@@ -127,6 +127,13 @@ mod tests {
     }
 
     #[test]
+    fn ignores_other_events() {
+        assert!(map_crossterm_event(CrosstermEvent::FocusGained).is_none());
+        assert!(map_crossterm_event(CrosstermEvent::FocusLost).is_none());
+        assert!(map_crossterm_event(CrosstermEvent::Paste("x".into())).is_none());
+    }
+
+    #[test]
     fn maps_resize_events() {
         assert!(matches!(
             map_crossterm_event(CrosstermEvent::Resize(80, 24)),
