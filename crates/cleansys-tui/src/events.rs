@@ -3,7 +3,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use crossterm::event::{self, Event as CrosstermEvent, KeyEvent};
+use crossterm::event::{self, Event as CrosstermEvent, KeyEvent, KeyEventKind};
 
 #[derive(Debug)]
 pub enum Event {
@@ -38,20 +38,16 @@ impl Events {
 
                 match event::poll(timeout) {
                     Ok(true) => match event::read() {
-                        Ok(CrosstermEvent::Key(key)) => {
-                            if event_tx.send(Event::Input(key)).is_err() {
+                        Ok(ev) => {
+                            if let Some(mapped) = map_crossterm_event(ev)
+                                && event_tx.send(mapped).is_err()
+                            {
                                 // Receiver dropped (app is shutting down) —
                                 // exit quietly instead of panicking on the
                                 // next send.
                                 break;
                             }
                         }
-                        Ok(CrosstermEvent::Resize(width, height)) => {
-                            if event_tx.send(Event::Resize(width, height)).is_err() {
-                                break;
-                            }
-                        }
-                        Ok(_) => {}
                         // Terminal event stream error (e.g. stdin closed) —
                         // nothing sensible to do but stop polling.
                         Err(_) => break,
@@ -89,5 +85,52 @@ impl Default for Config {
         Self {
             tick_rate: Duration::from_millis(250),
         }
+    }
+}
+
+fn map_crossterm_event(ev: CrosstermEvent) -> Option<Event> {
+    match ev {
+        // Windows (and terminals using the Kitty keyboard protocol) emit both
+        // `Press` and `Release` for every keystroke; forwarding `Release`
+        // makes every arrow key, Tab, Space, etc. fire twice and forces
+        // redundant redraws. Keep `Press` and `Repeat` so holding a key still
+        // navigates.
+        CrosstermEvent::Key(key) if key.kind != KeyEventKind::Release => Some(Event::Input(key)),
+        CrosstermEvent::Resize(width, height) => Some(Event::Resize(width, height)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    #[test]
+    fn maps_key_press_and_repeat_but_ignores_release() {
+        let press = KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Press);
+        assert!(matches!(
+            map_crossterm_event(CrosstermEvent::Key(press)),
+            Some(Event::Input(k)) if k.code == KeyCode::Down && k.kind == KeyEventKind::Press
+        ));
+
+        let repeat =
+            KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Repeat);
+        assert!(matches!(
+            map_crossterm_event(CrosstermEvent::Key(repeat)),
+            Some(Event::Input(k)) if k.code == KeyCode::Down && k.kind == KeyEventKind::Repeat
+        ));
+
+        let release =
+            KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Release);
+        assert!(map_crossterm_event(CrosstermEvent::Key(release)).is_none());
+    }
+
+    #[test]
+    fn maps_resize_events() {
+        assert!(matches!(
+            map_crossterm_event(CrosstermEvent::Resize(80, 24)),
+            Some(Event::Resize(80, 24))
+        ));
     }
 }

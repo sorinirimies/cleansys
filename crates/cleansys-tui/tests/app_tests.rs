@@ -666,7 +666,7 @@ fn hide_empty_hides_scanned_empty_cleaners_but_never_selected_ones() {
 
 // ── clean runs: worker thread, progress state, summary, keys ─────────────────
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 fn key(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::new(code, KeyModifiers::NONE))
@@ -1789,4 +1789,80 @@ fn applying_a_selected_scope_with_nothing_ticked_explains_instead_of_touching_th
         "{}",
         app.schedule_message
     );
+}
+
+#[test]
+fn key_release_events_are_ignored_for_navigation_tab_and_quit() {
+    let mut app = app_with_categories();
+    app.show_log = true;
+    assert_eq!(app.item_list_state.selected(), Some(0));
+
+    // Windows emits Press followed by Release for every keystroke.
+    app.handle_key(KeyEvent::new_with_kind(
+        KeyCode::Down,
+        KeyModifiers::NONE,
+        KeyEventKind::Press,
+    ))
+    .unwrap();
+    app.handle_key(KeyEvent::new_with_kind(
+        KeyCode::Down,
+        KeyModifiers::NONE,
+        KeyEventKind::Release,
+    ))
+    .unwrap();
+    assert_eq!(
+        app.item_list_state.selected(),
+        Some(1),
+        "Down press+release must advance by 1, not 2"
+    );
+
+    // Up press+release moves back by 1.
+    app.handle_key(KeyEvent::new_with_kind(
+        KeyCode::Up,
+        KeyModifiers::NONE,
+        KeyEventKind::Press,
+    ))
+    .unwrap();
+    app.handle_key(KeyEvent::new_with_kind(
+        KeyCode::Up,
+        KeyModifiers::NONE,
+        KeyEventKind::Release,
+    ))
+    .unwrap();
+    assert_eq!(app.item_list_state.selected(), Some(0));
+
+    // Held-key Repeat still navigates.
+    app.handle_key(KeyEvent::new_with_kind(
+        KeyCode::Down,
+        KeyModifiers::NONE,
+        KeyEventKind::Repeat,
+    ))
+    .unwrap();
+    assert_eq!(app.item_list_state.selected(), Some(1));
+
+    // Tab press+release cycles focus once (Items -> Activity), not twice.
+    assert_eq!(app.focus, cleansys_tui::app::Focus::Items);
+    app.handle_key(KeyEvent::new_with_kind(
+        KeyCode::Tab,
+        KeyModifiers::NONE,
+        KeyEventKind::Press,
+    ))
+    .unwrap();
+    app.handle_key(KeyEvent::new_with_kind(
+        KeyCode::Tab,
+        KeyModifiers::NONE,
+        KeyEventKind::Release,
+    ))
+    .unwrap();
+    assert_eq!(app.focus, cleansys_tui::app::Focus::Activity);
+
+    // Release of 'q' must not trigger quit.
+    let should_quit = app
+        .handle_key(KeyEvent::new_with_kind(
+            KeyCode::Char('q'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        ))
+        .unwrap();
+    assert!(!should_quit);
 }
