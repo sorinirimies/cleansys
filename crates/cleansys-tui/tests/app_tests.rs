@@ -1870,7 +1870,7 @@ fn key_release_events_are_ignored_for_navigation_tab_and_quit() {
 fn press_release(app: &mut App, code: KeyCode) {
     for kind in [KeyEventKind::Press, KeyEventKind::Release] {
         app.handle_key(KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind))
-            .unwrap();
+            .expect("handle_key");
     }
 }
 
@@ -1880,7 +1880,7 @@ fn release(app: &mut App, code: KeyCode) {
         KeyModifiers::NONE,
         KeyEventKind::Release,
     ))
-    .unwrap();
+    .expect("handle_key");
 }
 
 #[test]
