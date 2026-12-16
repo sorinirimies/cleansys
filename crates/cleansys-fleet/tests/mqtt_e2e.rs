@@ -145,14 +145,19 @@ fn stale_build(m: &Machine) -> PathBuf {
     std::fs::create_dir_all(&target).unwrap();
     std::fs::write(m.home.join("Projects/p/Cargo.toml"), "[package]").unwrap();
     std::fs::write(target.join("blob"), vec![0u8; 64 * 1024]).unwrap();
-    // Build folders only count when idle for a while: not here.
-    let cfg = m.home.join(".config/cleansys");
-    std::fs::create_dir_all(&cfg).unwrap();
-    std::fs::write(
-        cfg.join("engine.json"),
-        r#"{"scan_roots":[],"max_depth":6,"min_age_days":0,"exclude":[]}"#,
-    )
-    .unwrap();
+    // Build folders only count when idle for a while: not here. The settings folder is
+    // `~/.config` on Linux but `~/Library/Application Support` on macOS (XDG is ignored there).
+    for cfg in [
+        m.home.join(".config/cleansys"),
+        m.home.join("Library/Application Support/cleansys"),
+    ] {
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::write(
+            cfg.join("engine.json"),
+            r#"{"scan_roots":[],"max_depth":6,"min_age_days":0,"exclude":[]}"#,
+        )
+        .unwrap();
+    }
     target
 }
 
