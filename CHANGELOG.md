@@ -4,6 +4,20 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [0.27.4](https://github.com/sorinirimies/cleansys/compare/v0.27.3...v0.27.4) — 2026-12-16
+
+### 🐛 Bug fixes
+
+- **scripts:** Release_after_ci message no longer parses parens as a command ([`dabf234`](https://github.com/sorinirimies/cleansys/commit/dabf234ec491a8791b94ce2e3ad3e5d9e437376c))
+
+### 🧪 Tests
+
+- **tui:** Wait for every machine to answer the scan before pressing c (flaky on Windows) ([`fdcf0fa`](https://github.com/sorinirimies/cleansys/commit/fdcf0fa5f1f044b0b45ef0f25e3616ec492aa41a))
+
+### 📦 Dependencies
+
+- Nightly cargo update 2026-12-15 ([`fce7de3`](https://github.com/sorinirimies/cleansys/commit/fce7de339c5bf8fedb92ec9c10d2feefb427438c))
+
 ## [0.27.3](https://github.com/sorinirimies/cleansys/compare/v0.27.2...v0.27.3) — 2026-12-15
 
 ### ✨ Features
