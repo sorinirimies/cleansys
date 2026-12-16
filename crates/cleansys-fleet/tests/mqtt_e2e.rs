@@ -56,6 +56,8 @@ impl Machine {
         for k in ["TMPDIR", "TMP", "TEMP"] {
             c.env(k, &tmp);
         }
+        // macOS and Windows ignore `HOME` for the profile folder: `CLEANSYS_HOME` moves every `~`.
+        c.env("CLEANSYS_HOME", &self.home);
         c.env_remove("CLEANSYS_FLEET_BROKER")
             .env("CLEANSYS_NO_DISCOVER", "1")
             .stdin(Stdio::null());
