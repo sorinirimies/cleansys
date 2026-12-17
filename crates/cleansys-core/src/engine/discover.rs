@@ -125,7 +125,8 @@ pub fn build_specs(mut found: Vec<PathBuf>, covered: &[PathBuf]) -> Vec<CleanerS
             && has_entries(p)
             && !is_covered(p)
     });
-    found.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
+    // At most one metadata lookup per candidate, rather than per sort comparison.
+    found.sort_by_cached_key(|p| std::cmp::Reverse(mtime(p)));
     found.truncate(MAX_DISCOVERED);
 
     let mut seen = HashSet::new();
@@ -305,6 +306,40 @@ mod tests {
         let specs = build_specs(vec![a, dir_with_file(tmp.path(), "A-b")], &[]);
         let ids: HashSet<_> = specs.iter().map(|s| s.id.clone()).collect();
         assert_eq!(ids.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_orders_by_mtime_then_path_and_limits_results() {
+        use std::fs::{File, FileTimes};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let old = UNIX_EPOCH + Duration::from_secs(1_500_000_001);
+        let mut paths = Vec::new();
+        for i in 0..65 {
+            let path = dir_with_file(tmp.path(), &format!("app-{i:03}"));
+            File::open(&path)
+                .unwrap()
+                .set_times(FileTimes::new().set_modified(old))
+                .unwrap();
+            paths.push(path);
+        }
+        let newest = dir_with_file(tmp.path(), "newest");
+        File::open(&newest)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(old + Duration::from_secs(61)))
+            .unwrap();
+        paths.push(newest);
+        paths.reverse();
+        paths.push(paths[1].clone()); // Duplicate candidate is still returned once.
+
+        let actual: Vec<_> = build_specs(paths, &[]).into_iter().map(|s| s.id).collect();
+        let expected: Vec<_> = std::iter::once("detected-newest".to_string())
+            .chain((0..59).map(|i| format!("detected-app-{i:03}")))
+            .collect();
+        assert_eq!(actual, expected);
+        assert!(build_specs(Vec::new(), &[]).is_empty());
     }
 
     #[test]

@@ -26,6 +26,8 @@ Cleaners are grouped by theme; the UIs list a **User land** section first (every
 | **Maintenance & Tuning** *(root)* | DNS flush, purge memory, font caches, Rosetta cache, periodic scripts, `fstrim`, print spool, hibernation file, Prefetch |
 
 Run `cleansys list` for every cleaner and its id. Cleaners for software you don't have are hidden automatically.
+Detected app caches are limited to the 60 most recently modified folders; ties use path order. Discovery
+reads each folder's modification time at most once for sorting rather than repeating filesystem metadata lookups.
 
 
 ## Configuration & custom cleaners
