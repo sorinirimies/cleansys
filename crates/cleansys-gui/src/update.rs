@@ -1419,7 +1419,20 @@ mod tests {
 
         // A scan deletes nothing.
         let _ = update(&mut state, Message::MachinesScan);
-        wait(&state, &|p| p.totals().0 > 0);
+        // Another machine can finish first; wait for the cleanable laptop itself to be idle.
+        wait(&state, &|p| {
+            p.snapshot().machines.iter().any(|m| {
+                m.name == "laptop"
+                    && m.busy.is_none()
+                    && matches!(
+                        &m.last,
+                        Some((
+                            cleansys_fleet::client::Kind::Scan,
+                            cleansys_fleet::client::Outcome::Report(_)
+                        ))
+                    )
+            })
+        });
         assert_eq!(
             demo.laptop.cleans.load(std::sync::atomic::Ordering::SeqCst),
             0
