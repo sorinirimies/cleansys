@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version    = "0.27.5"
+version    = "0.27.6"
 edition    = "2024"
 rust-version = "1.93"
 authors    = ["Sorin Albu-Irimies <sorinirimies@gmail.com>"]
@@ -73,8 +73,8 @@ predicates = "3.1"
 tempfile   = "3.27"
 
 # Internal crates
-cleansys-core = { path = "crates/cleansys-core", version = "0.27.5" }
-cleansys-fleet = { path = "crates/cleansys-fleet", version = "0.27.5" }
+cleansys-core = { path = "crates/cleansys-core", version = "0.27.6" }
+cleansys-fleet = { path = "crates/cleansys-fleet", version = "0.27.6" }
 
 [workspace.lints.rust]
 # FFI (libc, the Windows shell, AppKit) needs unsafe: each use allows it with a reason.

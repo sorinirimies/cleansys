@@ -4,6 +4,20 @@ All notable changes to this project are documented here. It is generated from
 [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org) — do not edit it by hand.
 
+## [0.27.6](https://github.com/sorinirimies/cleansys/compare/v0.27.5...v0.27.6) — 2026-12-17
+
+### ⚡ Performance
+
+- Cache discovery sort keys ([`8ce2004`](https://github.com/sorinirimies/cleansys/commit/8ce20047495ffa1b9802dc7e1caa5500bf631029))
+
+### 🧪 Tests
+
+- Await laptop scan before clean confirmation ([`af76f47`](https://github.com/sorinirimies/cleansys/commit/af76f47b5f7e5b1f744c853330191adae4ee00c9))
+
+### 📦 Dependencies
+
+- Nightly cargo update 2026-12-17 ([`1a7cdb4`](https://github.com/sorinirimies/cleansys/commit/1a7cdb476802f322df10f28a277a334bbb8390b5))
+
 ## [0.27.5](https://github.com/sorinirimies/cleansys/compare/v0.27.4...v0.27.5) — 2026-12-16
 
 ### 🧪 Tests

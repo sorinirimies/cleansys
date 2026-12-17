@@ -423,7 +423,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cleansys-core"
-version = "0.27.5"
+version = "0.27.6"
 dependencies = [
  "anyhow",
  "church-clock",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "cleansys-fleet"
-version = "0.27.5"
+version = "0.27.6"
 dependencies = [
  "anyhow",
  "church-actor",
