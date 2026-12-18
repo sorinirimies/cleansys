@@ -743,9 +743,9 @@ checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
 
 [[package]]
 name = "generator"
-version = "0.8.15"
+version = "0.8.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa83ebf2cebe8c974e052e120d354ccfd167556e0530602579f1ade5c2fae4b9"
+checksum = "6a21f54afe86e67834c2a19ac93fd4f35d46033b89020bd4ba2daaf5770b041b"
 dependencies = [
  "libc",
  "log",
